@@ -167,9 +167,9 @@ h3 { font-size: 1.08rem; }
 .csv-download { display: inline-flex; align-items: center; min-height: 44px; margin-top: 12px; padding: 0 12px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: .875rem; font-weight: 650; text-decoration: none; }
 .csv-download:hover { background: var(--surface-hover); }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 15px; padding: 0; margin: 0; list-style: none; font-size: .875rem; }
-.legend li::before { content: ""; display: inline-block; width: 16px; border-top: 3px solid var(--accent); margin-inline-end: 6px; vertical-align: middle; }
-.legend li.egauge_grid_w::before, .legend li.solark_grid_w::before, .legend li.grid_l1_w::before, .legend li.fan_avoided::before { border-top-style: dashed; }
-.legend li.grid_l2_w::before { border-top-style: dotted; }
+:is(.legend li, .chart-readout dt)::before { content: ""; display: inline-block; width: 16px; border-top: 3px solid var(--accent); margin-inline-end: 6px; vertical-align: middle; }
+:is(.legend li, .chart-readout dt):is(.egauge_grid_w, .solark_grid_w, .grid_l1_w, .fan_avoided)::before { border-top-style: dashed; }
+:is(.legend li, .chart-readout dt).grid_l2_w::before { border-top-style: dotted; }
 .carbon-caption { margin-top: 8px; }
 .carbon-totals { justify-content: flex-start; gap: 12px 28px; margin-bottom: 8px; }
 .carbon-totals dd { margin: 2px 0 0; }

@@ -77,26 +77,35 @@ function setupChart(viewport) {
         cursorLine.setAttribute("x2", point.x);
 
         const values = tooltip.querySelector("dl");
-        values.replaceChildren();
-        for (const [key, label] of series) {
-            const item = closestChartPoint(points[key] || [], point.ts);
+        const readings = series.map(([key, label]) => {
+            const item = closestChartPoint(points[key], point.ts);
             const present = item && (intervalChart ? item.ts === point.ts : Math.abs(item.ts - point.ts) <= maxDistance);
+            return { key, label, item: present ? item : null };
+        });
+        readings.sort((a, b) => {
+            if (!a.item) return b.item ? 1 : 0;
+            if (!b.item) return -1;
+            return b.item.value - a.item.value;
+        });
+        values.replaceChildren();
+        for (const { key, label, item } of readings) {
             const name = document.createElement("dt");
+            name.className = key;
             name.textContent = label;
             const value = document.createElement("dd");
-            value.textContent = present ? `${item.value.toLocaleString("en-US", {
+            value.textContent = item ? `${item.value.toLocaleString("en-US", {
                 maximumFractionDigits: precision,
                 minimumFractionDigits: unit === "kg/h" ? 2 : 0,
             })} ${unit}` : "—";
-            if (present && Math.floor(item.ts / 60) !== Math.floor(point.ts / 60)) {
+            if (item && Math.floor(item.ts / 60) !== Math.floor(point.ts / 60)) {
                 const time = document.createElement("time");
                 time.textContent = chartTime.format(new Date(item.ts * 1000));
                 value.append(time);
             }
             values.append(name, value);
             const marker = markers.find(node => node.dataset.marker === key);
-            marker.setAttribute("visibility", present ? "visible" : "hidden");
-            if (present) {
+            marker.setAttribute("visibility", item ? "visible" : "hidden");
+            if (item) {
                 marker.setAttribute("cx", item.x);
                 marker.setAttribute("cy", item.y);
             }
