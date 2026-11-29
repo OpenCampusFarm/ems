@@ -21,6 +21,7 @@ from flask import Flask, Response, abort, redirect, render_template, request, se
 from sqlalchemy.exc import SQLAlchemyError
 
 from coolbot_monitor import STALE_SECONDS, CoolBotMonitor
+from pi_monitor import PiMonitor
 from process_control import restart_program, service_info, service_status
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -92,7 +93,7 @@ def chart_csv(rows, period, view):
 
 
 def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
-               legacy=LEGACY_TELEMETRY, read_coolbot=None, read_outdoor=None):
+               legacy=LEGACY_TELEMETRY, read_coolbot=None, read_outdoor=None, read_pi=None):
     load_dotenv(Path(__file__).with_name(".env"))
 
     app = Flask(__name__)
@@ -101,12 +102,14 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
     secret_key = os.environ.get("PORTAL_SECRET_KEY", "")
     valid_secret = len(secret_key) >= 32 and not secret_key.startswith("replace-with-")
     if demo:
-        from demo import sample_coolbot, sample_outdoor
+        from demo import sample_coolbot, sample_outdoor, sample_pi
 
         if read_coolbot is None:
             read_coolbot = sample_coolbot
         if read_outdoor is None:
             read_outdoor = sample_outdoor
+        if read_pi is None:
+            read_pi = sample_pi
         if not password or password.startswith("replace-with-"):
             username, password = "operator", "farm-preview"
         # A configured preview stays signed in across restarts with its own signing key.
@@ -120,6 +123,8 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         )
     if not demo:
         from Loads.openevse import get_requested_current, resume_charging, set_charging
+        if read_pi is None:
+            read_pi = PiMonitor(telemetry.parent).read
 
     app.config.update(
         SECRET_KEY=secret_key,
@@ -499,6 +504,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             stale=bool(latest and now - latest["ts"] > GAP),
             coolbot=coolbot, coolbot_last_read=coolbot_last_read,
             outdoor=read_outdoor() if read_outdoor else None,
+            pi=read_pi(),
             ems_service="Preview" if demo else service_status("ems"),
             fan_service="Preview" if demo else service_status("fan"),
             numeric=numeric,

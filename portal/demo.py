@@ -7,6 +7,7 @@ from itertools import chain
 
 from coolbot_monitor import CoolBotReading
 from outdoor_monitor import OutdoorReading
+from pi_monitor import PiReading
 from power_flow import FARM_TIME
 from telemetry_store import DAY, record_equipment_carbon, record_samples, record_solark_workdata
 
@@ -48,6 +49,10 @@ def sample_coolbot():
 
 def sample_outdoor():
     return OutdoorReading(42.1, False)
+
+
+def sample_pi():
+    return PiReading("3d 8h", "12%", "0.9 / 3.8 GiB · 24%", "44.3 °C", "18.6 GiB · 65%")
 
 
 def write_samples(path):

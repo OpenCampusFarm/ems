@@ -66,6 +66,21 @@
             {% if outdoor and outdoor.estimated %}<span class="muted">Open-Meteo estimate</span>{% endif %}
         </div>
     </div>
+    <section class="status pi-status" aria-labelledby="pi-status-title">
+        <h2 id="pi-status-title">Raspberry Pi</h2>
+        {% for label, value in (
+            ('Uptime', pi.uptime),
+            ('CPU usage', pi.cpu),
+            ('RAM used', pi.ram),
+            ('CPU temperature', pi.temperature),
+            ('Disk remaining', pi.disk)
+        ) %}
+        <div>
+            <strong>{{ label }}</strong>
+            <span{% if value is none %} class="muted"{% endif %}>{{ value if value is not none else 'Unavailable' }}</span>
+        </div>
+        {% endfor %}
+    </section>
     {% if unavailable %}<p class="notice error" role="status">Telemetry is temporarily unavailable.</p>{% endif %}
     {% if stale %}<p class="notice">Showing the last recorded measurements. The EMS has not published a sample in over 12 minutes.</p>{% endif %}
     <section class="monitoring-group" aria-labelledby="overview-heading">
