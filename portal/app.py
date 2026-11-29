@@ -21,7 +21,7 @@ from dotenv import load_dotenv
 from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
 
 from coolbot_monitor import STALE_SECONDS, CoolBotMonitor
-from process_control import apply_mode, service_info, service_status
+from process_control import restart_program, service_info, service_status
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.append(str(Path(__file__).resolve().parents[1] / "core"))
@@ -32,7 +32,7 @@ from power_flow import (
     build_chart, chart_buckets, max_history_period,
 )
 from system_state import (
-    COOLBOT_MAX_F, COOLBOT_MIN_F, DATABASE, EV_MAX_A, EV_MIN_A, MODES, edit_ev_current,
+    COOLBOT_MAX_F, COOLBOT_MIN_F, DATABASE, EV_MAX_A, EV_MIN_A, MODES, RESTART_MODES, edit_ev_current,
     ev_control_lock, mark_applied, read_state, save_coolbot_targets, save_mode,
 )
 from telemetry_store import (
@@ -42,7 +42,7 @@ from telemetry_store import (
 )
 
 log = logging.getLogger(__name__)
-CONTROL_LABELS = {"fan": "Fan mode", "ems": "EMS mode", "charging_policy": "Charging policy"}
+CONTROL_LABELS = {"fan": "Fan mode", "charging_policy": "Charging policy", "coolbot": "CoolBot mode"}
 
 
 def diagnostic_field(key):
@@ -212,7 +212,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             state = None
             error = "Controller settings are unavailable. Check system.db."
         charger_amps = None
-        if manual_open and state and state["ems"] == "on" and not error:
+        if manual_open and state and not error:
             if demo:
                 saved_amps = state["ev_manual_amps"]
                 charger_amps = 20 if saved_amps is None else saved_amps
@@ -256,7 +256,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             log.exception("[Portal] Unable to save CoolBot targets")
             return controls_response(error="Could not save the CoolBot targets.")
         log.info("[Portal] CoolBot targets saved: clean=%d°F, otherwise=%d°F", clean_f, other_f)
-        return controls_response(message="CoolBot targets saved. EMS uses them on its next cycle while automation is on.")
+        return controls_response(message="CoolBot targets saved. Auto uses them on the next EMS cycle.")
 
     @app.post("/mode/<target>")
     def set_mode(target):
@@ -275,28 +275,22 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                 fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 if not save_mode(target, mode, database):
                     return controls_response(message=f"{label} is already set to {display_mode}.")
-                try:
-                    process_target, process_mode = target, mode
-                    if target == "charging_policy":
-                        process_target, process_mode = "ems", read_state(database)["ems"]
-                    saved_for_later = target == "charging_policy" and process_mode == "off"
-                    if not demo and not saved_for_later:
-                        apply_mode(process_target, process_mode)
-                    if target == "ems" and mode == "on":
-                        mark_applied("charging_policy", database)
-                    mark_applied(target, database)
-                except (OSError, ValueError, HTTPException, RPCError, sqlite3.Error):
-                    log.exception("[Portal] Unable to apply %s %s", label, mode)
-                    return controls_response(error=f"{label} was saved. The process change could not be confirmed. Retry to apply it.")
+                if target in RESTART_MODES:
+                    try:
+                        if not demo:
+                            restart_program("ems" if target == "charging_policy" else target)
+                        mark_applied(target, database)
+                    except (OSError, ValueError, HTTPException, RPCError, sqlite3.Error):
+                        log.exception("[Portal] Unable to apply %s %s", label, mode)
+                        return controls_response(error=f"{label} was saved. The process change could not be confirmed. Retry to apply it.")
         except BlockingIOError:
             return controls_response(error="A mode change is in progress. Try again shortly.")
         except (OSError, sqlite3.Error):
             log.exception("[Portal] Unable to save %s %s", label, mode)
             return controls_response(error=f"Could not save {label.lower()}.")
-        if saved_for_later:
-            log.info("[Portal] Charging policy saved while EMS is off: %s", mode)
-            return controls_response(message=f"{label} saved as {display_mode}. It will be used when EMS is on.")
         log.info("[Portal] %s applied: %s", label, mode)
+        if target == "coolbot" and mode == "auto":
+            return controls_response(message="CoolBot Auto selected. The EMS uses your targets on its next cycle.")
         return controls_response(message=f"{label} applied: {display_mode}.")
 
     @app.post("/charging/current")

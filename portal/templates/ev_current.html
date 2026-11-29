@@ -1,6 +1,6 @@
 <div id="ev-current-control" class="ev-current-control">
     {% if current_error %}<p class="notice error" role="alert">{{ current_error }}</p>{% endif %}
-    {% if state and state.ems == 'on' %}
+    {% if state %}
     {% set amps = charger_amps if charger_amps is not none else state.ev_manual_amps %}
     {% set current_label = (amps ~ ' A') if amps else ('Pause requested' if amps == 0 else '—') %}
     <form method="post" action="{{ url_for('set_ev_current') }}"

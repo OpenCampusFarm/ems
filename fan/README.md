@@ -12,7 +12,7 @@ Controls a ventilation fan on a Raspberry Pi based on outdoor temperature and Co
 
 Auto checks temperatures every 30 seconds. The fan can cool the room before CoolBot calls for cooling at its own setpoint.
 
-- **On** when the room reaches 1°F below the active CoolBot setpoint and outdoor air is at least 3°F cooler than the room. While EMS automation is on and CoolBot uses the Otherwise setpoint, the Clean energy target can start the fan sooner.
+- **On** when the room reaches 1°F below the active CoolBot setpoint and outdoor air is at least 3°F cooler than the room. When the Portal has CoolBot in Auto and CoolBot uses the Otherwise setpoint, the Clean energy target can start the fan sooner.
 - **Off** when the room cools to 0.5°F below the start temperature, the outdoor air is at most 1°F cooler than the room, or CoolBot is off, offline, or missing data.
 - **Hold** the current fan state between thresholds.
 

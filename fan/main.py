@@ -110,7 +110,7 @@ async def control_loop(mode: FanMode):
                 else:
                     state = read_state()
                     start_f = setpoint - START_BELOW_SETPOINT_F
-                    if state["ems"] == "on" and setpoint == state["coolbot_other_f"]:
+                    if state["coolbot"] == "auto" and setpoint == state["coolbot_other_f"]:
                         start_f = min(start_f, state["coolbot_clean_f"])
                     stop_f = start_f - ROOM_HYSTERESIS_F
                     cooler_by = room - outdoor

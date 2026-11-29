@@ -5,7 +5,7 @@ Decision logic (every POLL_INTERVAL seconds):
   1. Read SolArk inverter: PV watts, grid watts
   2. Read WattTime grid MOER (lbs CO2/MWh)
   3. "Clean" if PV is producing (>= PV_MIN_WATTS) OR grid MOER < CO2_CLEAN_THRESHOLD
-  4. Apply the matching CoolBot target from system.db (defaults 45°F/50°F)
+  4. In CoolBot Auto, apply the matching target from system.db (defaults 45°F/50°F)
   5. Use the charging policy selected in system.db to set the EV current
      that estimated surplus solar can cover.
   EV charging is controlled on the OpenEVSE charger via an EVSE claim (soft control),
@@ -28,7 +28,7 @@ import requests
 from dotenv import load_dotenv
 
 from dashboard_telemetry import publish
-from system_state import ev_control_lock, read_state
+from system_state import coolbot_control_lock, ev_control_lock, read_state
 from telemetry_store import numeric, record_solark_workdata
 
 from Loads.coolbot import change_setpoint, get_coolbot_temp, get_room_temp
@@ -164,17 +164,16 @@ def get_egauge_data() -> dict | None:
 
 def apply_coolbot_target(energy_clean: bool, reported_setpoint: float | None) -> None:
     try:
-        state = read_state()
+        with coolbot_control_lock():
+            state = read_state()
+            if _stop.is_set() or state["coolbot"] == "off":
+                return
+            target = state["coolbot_clean_f"] if energy_clean else state["coolbot_other_f"]
+            # Retry each cycle until CoolBot reports the requested target.
+            if target != reported_setpoint:
+                change_setpoint(target)
     except (OSError, ValueError, sqlite3.Error):
-        log.exception("[CoolBot] Unable to read target settings")
-        return
-    if _stop.is_set() or state["ems"] == "off":
-        return
-    target = state["coolbot_clean_f"] if energy_clean else state["coolbot_other_f"]
-    # Sending a command does not confirm that CoolBot applied it. Retry once
-    # per EMS cycle until the setpoint reported by CoolBot matches the target.
-    if target != reported_setpoint:
-        change_setpoint(target)
+        log.exception("[CoolBot] Unable to apply target settings")
 
 
 def run_ems_cycle(policy: str) -> None:
@@ -248,7 +247,7 @@ def run_ems_cycle(policy: str) -> None:
     try:
         with ev_control_lock():
             state = read_state()
-            if _stop.is_set() or state["ems"] == "off":
+            if _stop.is_set():
                 return
             manual = state["ev_manual_amps"]
             if ev_data is None and manual is None:
@@ -301,11 +300,6 @@ def shutdown() -> None:
 
 def main() -> None:
     state = read_state()
-    if state["ems"] == "off":
-        log.info("[EMS] Disabled by system.db")
-        # Give supervisord time to register the process before a clean exit.
-        time.sleep(2)
-        return
     # SIGBREAK only exists on Windows (Ctrl-Break / console close).
     for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
         sig = getattr(signal, name, None)

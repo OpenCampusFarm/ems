@@ -23,7 +23,7 @@ Every `POLL_INTERVAL` seconds (default 300s):
 
 1. Read SolArk inverter — PV watts, grid watts
 2. Read WattTime — grid carbon intensity (MOER, lbs CO₂/MWh)
-3. Use the CoolBot clean-energy target (default 45°F) if PV is at least 500 W or MOER is below 1400 lbs CO₂/MWh. Otherwise use the other target (default 50°F). The portal saves both values in `system.db` and core reads them each cycle.
+3. In CoolBot Auto, use the Clean energy target (default 45°F) if PV is at least 500 W or MOER is below 1400 lbs CO₂/MWh. Otherwise use the other target (default 50°F). In CoolBot Off, leave the setpoint under CoolBot control. Core reads the mode and targets from `system.db` each cycle.
 4. Estimate surplus solar by subtracting the non-EV load from SolArk's PV output. Apply the saved EV charging policy.
 
 The portal records eGauge circuits, line voltages, frequency and meter environment along with Sol-Ark inverter and battery readings each cycle. It prefers the eGauge grid reading and uses signed Sol-Ark grid power when that reading is missing. These source choices apply to monitoring. EV decisions use the Sol-Ark PV and load readings and the OpenEVSE charging power.

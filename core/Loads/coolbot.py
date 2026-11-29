@@ -257,7 +257,12 @@ def change_setpoint(temperature: int) -> bool:
     """Report whether the target was sent over the CoolBot connection."""
     try:
         client = _ensure_client()
-        asyncio.run_coroutine_threadsafe(client.set_temp(temperature), _loop).result(timeout=10)
+        command = asyncio.run_coroutine_threadsafe(client.set_temp(temperature), _loop)
+        try:
+            command.result(timeout=10)
+        except TimeoutError:
+            command.cancel()
+            raise
         print(f"[CoolBot] Requested setpoint → {temperature}°F")
         return True
     except Exception as e:

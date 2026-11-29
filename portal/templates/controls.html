@@ -1,5 +1,5 @@
 {% macro mode_card(target, title, description=none) %}
-    {% set manual_selected = target == 'charging_policy' and state.ems == 'on' and (manual_open or state.ev_manual_amps is not none) %}
+    {% set manual_selected = target == 'charging_policy' and (manual_open or state.ev_manual_amps is not none) %}
     <section class="panel control-panel" aria-labelledby="{{ target }}-title">
         <div class="panel-heading">
             <h3 id="{{ target }}-title">{{ title }}</h3>
@@ -8,6 +8,8 @@
                   hx-get="{{ url_for('fan_auto_status') }}" hx-trigger="every 5s" hx-swap="innerHTML">{{ fan_status }}</span>
             {% elif manual_selected %}
             <span class="badge">Manual</span>
+            {% elif target == 'coolbot' %}
+            <span class="badge">{{ state.coolbot | title }}</span>
             {% else %}
             <span class="badge">Requested · {{ state[target] | title }}</span>
             {% endif %}
@@ -16,15 +18,12 @@
         <p class="muted"><strong>Auto mode only</strong></p>
         <p class="muted">The fan tries outdoor cooling first. CoolBot cools as needed.</p>
         <p class="muted"><strong>Starts</strong> 1°F below the CoolBot setting when it’s at least 3°F cooler outside.</p>
-        {% if state.ems == 'on' %}
+        {% if state.coolbot == 'auto' %}
         <p class="muted">When CoolBot uses the <strong>Otherwise</strong> setting, the fan can start sooner at the Clean energy target ({{ state.coolbot_clean_f }}°F).</p>
         {% endif %}
         <p class="muted"><strong>Stops</strong> when the room is 0.5°F below the start temperature or the outdoor air is no more than 1°F cooler.</p>
         {% else %}
         <p class="muted">{{ description }}</p>
-        {% endif %}
-        {% if target == 'charging_policy' and state.ems == 'off' %}
-        <p class="muted">This setting takes effect when EMS automation is on.</p>
         {% endif %}
         <form method="post" action="{{ url_for('set_mode', target=target) }}"
               hx-post="{{ url_for('set_mode', target=target) }}" hx-target="#controller-cards"
@@ -35,7 +34,7 @@
                 <div class="segments">
                     {% if target == 'charging_policy' %}
                     <button name="mode" value="manual" type="submit"
-                            aria-pressed="{{ 'true' if manual_selected else 'false' }}"{% if state.ems == 'off' %} disabled{% endif %}>Manual</button>
+                            aria-pressed="{{ 'true' if manual_selected else 'false' }}">Manual</button>
                     {% endif %}
                     {% for mode in modes[target] %}
                     <button name="mode" value="{{ mode }}" type="submit"
@@ -49,6 +48,7 @@
             <p class="applying" role="status">Applying mode…</p>
         </form>
         {% if manual_selected %}{% include 'ev_current.html' %}{% endif %}
+        {% if caller is defined %}{{ caller() }}{% endif %}
     </section>
 {% endmacro %}
 
@@ -56,14 +56,10 @@
 {% if message %}<p class="notice" role="status">{{ message }}</p>{% endif %}
 {% if state %}
 <div class="control-grid">
-    {{ mode_card('ems', 'EMS automation', 'Off stops automatic CoolBot setpoint changes and returns charging control to OpenEVSE. CoolBot keeps its current setpoint.') }}
     {{ mode_card('charging_policy', 'EV charging policy', 'Binary requests 12 A. Staged selects from 6, 20, 34, and 48 A. Both pause when estimated surplus solar is too low.') }}
-    <section class="panel control-panel" aria-labelledby="coolbot-title">
-        <h3 id="coolbot-title">CoolBot setpoints</h3>
-        <p class="muted" id="coolbot-rule">EMS uses the clean-energy target when solar reaches 500 W or grid carbon is below 1,400 lb CO₂/MWh. Set it at or below the Otherwise target.</p>
-        {% if state.ems == 'off' %}
-        <p class="muted">Saved targets take effect when EMS automation is on.</p>
-        {% endif %}
+    {% call mode_card('coolbot', 'CoolBot setpoints', 'Off leaves temperature control with CoolBot. Auto adjusts its setpoint based on solar and grid carbon.') %}
+        {% if state.coolbot == 'auto' %}
+        <p class="muted" id="coolbot-rule">Auto uses the Clean energy target when solar reaches 500 W or grid carbon is below 1,400 lb CO₂/MWh. Set it at or below the Otherwise target.</p>
         <form method="post" action="{{ url_for('set_coolbot_targets') }}"
               hx-post="{{ url_for('set_coolbot_targets') }}" hx-target="#controller-cards"
               hx-swap="innerHTML" hx-disabled-elt="find fieldset" hx-sync="#controller-cards:drop">
@@ -82,7 +78,8 @@
             </fieldset>
             <p class="applying" role="status">Saving targets…</p>
         </form>
-    </section>
+        {% endif %}
+    {% endcall %}
     {{ mode_card('fan', 'Ventilation fan') }}
 </div>
 {% endif %}

@@ -5,11 +5,10 @@ Flask and HTMX console for monitoring and controlling the Campus Farm EMS.
 ## Controls
 
 - **Fan** selects Off, On, or Auto. In Auto, the badge shows the current relay state.
-- **EMS** Off pauses CoolBot setpoint changes and returns charging control to OpenEVSE.
 - **Charging policy** selects Binary, Staged, or Manual. In Manual, release the slider to request 6–48 A or choose 0 A to pause. Select Binary or Staged to resume automatic charging.
-- **CoolBot setpoints** lets you edit both temperature targets. [Core decision logic](../core/README.md#decision-logic)
+- **CoolBot setpoints** selects Off or Auto. Off leaves the current setpoint under CoolBot control. Auto uses the saved Clean energy and Otherwise targets. [Core decision logic](../core/README.md#decision-logic)
 
-Settings live in `system.db`. The defaults are Fan Auto, EMS On, and Staged charging. Charts read up to 3,650 days of history from `telemetry.db`.
+Settings live in `system.db`. The defaults are Fan Auto, CoolBot Auto, and Staged charging. Charts read up to 3,650 days of history from `telemetry.db`.
 
 The CO₂ chart shows two estimates. Ventilation compares four fans in Auto with AC providing the same cooling. Set `CARBON_FAN_POWER_W` in `core/.env` to replace the assumed 124 W total. EV charging compares the estimated solar share of measured charging with the same energy from the grid. Both use WattTime.
 

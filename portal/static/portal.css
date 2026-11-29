@@ -186,7 +186,7 @@ h3 { font-size: 1.08rem; }
 .diagnostics-list td { font-variant-numeric: tabular-nums; }
 .empty { min-height: 190px; display: grid; place-content: center; gap: 6px; text-align: center; color: var(--muted); }
 .section-title { margin: 22px 0 9px; }
-.control-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.control-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; }
 fieldset { min-width: 0; margin: 14px 0 0; border: none; padding: 0; }
 .coolbot-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 12px; }
 .coolbot-fields label { display: grid; gap: 5px; font-weight: 650; font-size: .875rem; }

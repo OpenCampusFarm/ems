@@ -34,7 +34,7 @@ def _supervisor(timeout):
     return xmlrpc.client.ServerProxy("http://localhost/RPC2", transport=UnixTransport(timeout))
 
 
-def apply_mode(target, mode):
+def restart_program(target):
     program = PROGRAMS[target]
     with _supervisor(115) as rpc:
         original_pid = rpc.supervisor.getProcessInfo(program)["pid"]
@@ -45,8 +45,7 @@ def apply_mode(target, mode):
                 raise
         if rpc.supervisor.getProcessInfo(program)["statename"].upper() not in STOPPED:
             raise OSError(f"Supervisor did not confirm {program} stopped")
-        if not (target == "ems" and mode == "off"):
-            _start(rpc, program, original_pid)
+        _start(rpc, program, original_pid)
 
 
 def _start(rpc, program, original_pid):
