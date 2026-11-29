@@ -5,7 +5,7 @@ Every POWER_PUBLISH_INTERVAL seconds it reads PV / grid / load power from the
 SolArk inverter API and POSTs it to the site's cf_data module
 (`/api/cf/power`), for the cf_power_flow diagram.
 
-By default it stores separate fan and EV charging estimates for the Portal.
+By default it stores separate fan, EV charging, and CoolBot estimates for the Portal.
 When Drupal is configured, it also runs the whole-farm model and POSTs its
 three carbon lines to `/api/cf/carbon` every CARBON_PUBLISH_MINUTES.
 
@@ -31,7 +31,7 @@ import requests
 from dotenv import load_dotenv
 from sqlalchemy.exc import SQLAlchemyError
 
-from carbon_live import STATE_FILE, CarbonTracker, co2_lb, estimate_fan_avoided_lb
+from carbon_live import STATE_FILE, CarbonTracker, co2_lb, estimate_coolbot_avoided_lb, estimate_fan_avoided_lb
 from Loads.openevse import get_status as get_ev_status
 from ev_current_policy import excess_pv_watts
 from simulation_ems import INVERTER_PV_LOSS
@@ -41,7 +41,9 @@ from solArk_inverter import fetch_plant_data
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dashboard_telemetry import build_sample
 from fan_runtime import read_auto_fan_reading
-from telemetry_store import numeric, record_equipment_carbon
+from outdoor_temperature import read_outdoor_temp
+from system_state import read_state
+from telemetry_store import TELEMETRY_DB, numeric, read_coolbot_setpoint, record_equipment_carbon
 
 load_dotenv(Path(__file__).parent / ".env")
 
@@ -65,6 +67,7 @@ CARBON_MAX_PENDING_MINUTES = 60   # /api/cf/carbon accepts up to 60 minutes per 
 CARBON_START_EV_SOC_PERCENT = float(os.getenv("CARBON_START_EV_SOC_PERCENT") or "80")   # fresh start only
 CARBON_FAN_POWER_W = float(os.getenv("CARBON_FAN_POWER_W") or "124")  # four fans at an assumed 31 W each
 FAN_READING_MAX_AGE_SECONDS = 90
+COOLBOT_READING_MAX_AGE_SECONDS = 12 * 60  # The core records a sample about every five minutes.
 
 MOER_REFRESH_SECONDS = 300        # WattTime publishes MOER every 5 minutes
 MOER_MAX_AGE_SECONDS = 1800       # older than this = no MOER, carbon waits
@@ -163,6 +166,15 @@ def estimate_ev_avoided_lb(sample, ev_status, moer, minutes):
     return co2_lb(solar_to_ev_w / 1000, moer, minutes)
 
 
+def recent_auto_fan_reading(now):
+    reading = read_auto_fan_reading()
+    if reading:
+        stamp = reading.get("ts")
+        if numeric(stamp) and 0 <= now - stamp <= FAN_READING_MAX_AGE_SECONDS:
+            return reading
+    return None
+
+
 class CarbonPublisher:
     """Save equipment-level estimates and publish the Drupal feed when configured."""
 
@@ -187,12 +199,8 @@ class CarbonPublisher:
             moer = get_grid_moer()
             if moer is not None:
                 self.moer_lb_per_mwh, self.moer_time = moer, now
-    def _fan_avoided_lb(self, now: float, net_grid_w: float | None, minutes: int) -> float | None:
-        reading = read_auto_fan_reading()
+    def _fan_avoided_lb(self, reading, net_grid_w: float | None, minutes: int) -> float | None:
         if reading is None:
-            return None
-        stamp = reading.get("ts")
-        if not numeric(stamp) or not 0 <= now - stamp <= FAN_READING_MAX_AGE_SECONDS:
             return None
         if not reading["on"]:
             return 0.0
@@ -204,6 +212,41 @@ class CarbonPublisher:
             net_grid_w / 1000.0, self.moer_lb_per_mwh, minutes,
         )
 
+    def _recent_weather_f(self, now):
+        if now - self.outdoor_time >= OUTDOOR_REFRESH_SECONDS:
+            outdoor_f = get_outdoor_f()
+            if outdoor_f is not None:
+                self.outdoor_f, self.outdoor_time = outdoor_f, now
+        if self.outdoor_f is not None and now - self.outdoor_time <= OUTDOOR_MAX_AGE_SECONDS:
+            return self.outdoor_f
+        return None
+
+    def _coolbot_avoided_lb(self, now, net_grid_w, minutes, fan_reading):
+        state = read_state()
+        if state["coolbot"] == "off" or state["fan"] == "on":
+            return 0.0
+        if state["fan"] == "auto":
+            if fan_reading is None:
+                return None
+            if fan_reading["on"]:
+                return 0.0  # That interval's ventilation savings belong to the fan series.
+        if not numeric(net_grid_w):
+            return None
+        setpoint_f = read_coolbot_setpoint(TELEMETRY_DB, now - COOLBOT_READING_MAX_AGE_SECONDS, now)
+        targets = (state["coolbot_clean_f"], state["coolbot_other_f"])
+        if not numeric(setpoint_f) or not any(abs(setpoint_f - target) <= 0.1 for target in targets):
+            return None
+        outdoor_f = fan_reading.get("outdoor_f") if fan_reading else None
+        if not numeric(outdoor_f):
+            outdoor_f = read_outdoor_temp()
+        if not numeric(outdoor_f):
+            outdoor_f = self._recent_weather_f(now)
+        if not numeric(outdoor_f):
+            return None
+        return estimate_coolbot_avoided_lb(
+            setpoint_f, outdoor_f, net_grid_w / 1000, self.moer_lb_per_mwh, minutes,
+        )
+
     def cycle(self, flow: dict, minutes: int) -> None:
         self._refresh_moer()
         now = time.time()
@@ -212,10 +255,17 @@ class CarbonPublisher:
             return
         ev_status = get_ev_status()
         sample = build_sample(flow, None, ev_status, None, self.moer_lb_per_mwh, None)
+        stamp, grid = sample["ts"], sample["grid"]
+        fan_reading = recent_auto_fan_reading(stamp)
+        try:
+            coolbot_avoided = self._coolbot_avoided_lb(stamp, grid, minutes, fan_reading)
+        except (OSError, SQLAlchemyError, ValueError) as exc:
+            log.warning("[Carbon] Could not estimate CoolBot savings: %s", exc)
+            coolbot_avoided = None
         try:
             record_equipment_carbon((
-                (sample["ts"], minutes, self._fan_avoided_lb(sample["ts"], sample["grid"], minutes),
-                 estimate_ev_avoided_lb(sample, ev_status, self.moer_lb_per_mwh, minutes)),
+                (stamp, minutes, self._fan_avoided_lb(fan_reading, grid, minutes),
+                 estimate_ev_avoided_lb(sample, ev_status, self.moer_lb_per_mwh, minutes), coolbot_avoided),
             ))
         except (OSError, SQLAlchemyError) as exc:
             log.warning("[Carbon] Could not save Portal telemetry: %s", exc)
@@ -227,22 +277,19 @@ class CarbonPublisher:
             log.warning("[Carbon] Incomplete solar, grid or battery readings — skipping Drupal carbon")
             return
         now = time.time()
-        if now - self.outdoor_time >= OUTDOOR_REFRESH_SECONDS:
-            outdoor_f = get_outdoor_f()
-            if outdoor_f is not None:
-                self.outdoor_f, self.outdoor_time = outdoor_f, now
+        outdoor_f = self._recent_weather_f(now)
         if ev_status is not None:
             self.ev_plugged = ev_status["connected"]
-        if self.outdoor_f is None or now - self.outdoor_time > OUTDOOR_MAX_AGE_SECONDS:
+        if outdoor_f is None:
             log.warning("[Carbon] No recent outdoor temperature — skipping this reading")
             return
 
         if self.tracker is None:
             if STATE_FILE.exists():
-                self.tracker = CarbonTracker.load_state(outdoor_f=self.outdoor_f)
+                self.tracker = CarbonTracker.load_state(outdoor_f=outdoor_f)
             else:
                 # Fresh start from real values: truck % read off the Ford website, battery % from Sol-Ark.
-                self.tracker = CarbonTracker(outdoor_f=self.outdoor_f, battery_soc_percent=flow["soc"],
+                self.tracker = CarbonTracker(outdoor_f=outdoor_f, battery_soc_percent=flow["soc"],
                                              ev_soc=CARBON_START_EV_SOC_PERCENT / 100.0)
                 log.info("[Carbon] Fresh start: truck %.0f%%, battery %.0f%% (Sol-Ark)",
                          CARBON_START_EV_SOC_PERCENT, flow["soc"])
@@ -253,7 +300,7 @@ class CarbonPublisher:
             timestamp, minutes,
             pv_kw=flow["pv"] / 1000.0,
             moer_lb_per_mwh=self.moer_lb_per_mwh,
-            outdoor_f=self.outdoor_f,
+            outdoor_f=outdoor_f,
             ev_plugged=self.ev_plugged,
             grid_buy_kw=grid_buy_kw,
         )

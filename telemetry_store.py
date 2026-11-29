@@ -75,7 +75,8 @@ CREATE TABLE IF NOT EXISTS equipment_carbon_samples (
     ts REAL PRIMARY KEY,
     minutes INTEGER NOT NULL CHECK (minutes > 0),
     fan_avoided_lb REAL,
-    ev_avoided_lb REAL
+    ev_avoided_lb REAL,
+    coolbot_avoided_lb REAL
 ) WITHOUT ROWID
 """
 SAMPLE_FIELDS = ("ts", *NUMERIC_FIELDS, *TEXT_FIELDS)
@@ -153,7 +154,10 @@ def _begin_write(db, legacy, cutoff):
             """INSERT INTO equipment_carbon_samples (ts, minutes, fan_avoided_lb)
                SELECT ts, minutes, fan_avoided_lb FROM carbon_samples WHERE fan_avoided_lb IS NOT NULL"""
         )
-        db.exec_driver_sql("PRAGMA user_version=9")
+    if version == 9:
+        db.exec_driver_sql("ALTER TABLE equipment_carbon_samples ADD COLUMN coolbot_avoided_lb REAL")
+    if version < 10:
+        db.exec_driver_sql("PRAGMA user_version=10")
 
 
 def record_samples(samples, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY, *, now=None, egauge_snapshots=()):
@@ -183,17 +187,24 @@ def read_egauge_snapshots(path):
                 for source, stamp, readings in db.exec_driver_sql("SELECT source, ts, readings FROM egauge_snapshots")}
 
 
+def _equipment_carbon_values(samples, cutoff):
+    for stamp, minutes, fan_lb, ev_lb, *coolbot in samples:
+        if numeric(stamp) and stamp >= cutoff:
+            coolbot_lb, = coolbot or (None,)
+            estimates = (fan_lb, ev_lb, coolbot_lb)
+            yield (stamp, minutes, *(value if numeric(value) else None for value in estimates))
+
+
 def record_equipment_carbon(samples, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY, *, now=None):
-    """Save interval end, minutes, and estimated fan and EV savings in pounds."""
+    """Save interval end, minutes, fan and EV savings, and optional CoolBot savings in pounds."""
     cutoff = (time.time() if now is None else now) - RETENTION_DAYS * DAY
     with sqlite_engine(path, timeout=SQLITE_TIMEOUT).begin() as db:
         _begin_write(db, legacy, cutoff)
         _execute_many(
             db,
             """INSERT OR REPLACE INTO equipment_carbon_samples
-               (ts, minutes, fan_avoided_lb, ev_avoided_lb) VALUES (?, ?, ?, ?)""",
-            ((stamp, minutes, fan_lb if numeric(fan_lb) else None, ev_lb if numeric(ev_lb) else None)
-             for stamp, minutes, fan_lb, ev_lb in samples if numeric(stamp) and stamp >= cutoff),
+               (ts, minutes, fan_avoided_lb, ev_avoided_lb, coolbot_avoided_lb) VALUES (?, ?, ?, ?, ?)""",
+            _equipment_carbon_values(samples, cutoff),
         )
         db.exec_driver_sql("DELETE FROM equipment_carbon_samples WHERE ts < ?", (cutoff,))
 
@@ -337,6 +348,19 @@ def read_power_history_start(path, legacy, end, series):
         ).scalar_one()
 
 
+def read_coolbot_setpoint(path, start, end):
+    """Read the setpoint reported in the latest EMS sample in the time window."""
+    if not path.exists():
+        return None
+    with sqlite_engine(path, read_only=True, timeout=SQLITE_TIMEOUT).connect() as db:
+        if _schema_version(db) < 4:
+            return None
+        return db.exec_driver_sql(
+            "SELECT coolbot_setpoint_f FROM samples WHERE ts >= ? AND ts <= ? ORDER BY ts DESC LIMIT 1",
+            (start, end),
+        ).scalar_one_or_none()
+
+
 def read_solark_history_start(path, metric, end):
     field = "$." + json.dumps(metric, ensure_ascii=False)
     with sqlite_engine(path, read_only=True, timeout=SQLITE_TIMEOUT).connect() as db:
@@ -349,8 +373,11 @@ def read_solark_history_start(path, metric, end):
 
 def _carbon_chart_fields(version):
     if version >= 9:
-        return "equipment_carbon_samples", {"fan": "fan_avoided_lb", "ev": "ev_avoided_lb"}
-    return "carbon_samples", {"fan": "fan_avoided_lb", "ev": "NULL"}
+        return "equipment_carbon_samples", {
+            "fan": "fan_avoided_lb", "ev": "ev_avoided_lb",
+            "coolbot": "coolbot_avoided_lb" if version >= 10 else "NULL",
+        }
+    return "carbon_samples", {"fan": "fan_avoided_lb", "ev": "NULL", "coolbot": "NULL"}
 
 
 def read_equipment_carbon_start(path, end):
@@ -370,7 +397,7 @@ def read_equipment_carbon_start(path, end):
 
 
 def read_equipment_carbon(path, start, end, buckets=()):
-    """Return fan and EV savings as kg/h rates and kg totals."""
+    """Return equipment savings as kg/h rates and kg totals."""
     if not path.exists():
         return []
     with sqlite_engine(path, read_only=True, timeout=SQLITE_TIMEOUT).connect() as db:
@@ -379,6 +406,7 @@ def read_equipment_carbon(path, start, end, buckets=()):
         if version < 8:
             return []
         source, fields = _carbon_chart_fields(version)
+        conversions = (60 * KG_PER_LB, KG_PER_LB) * len(fields)
         if buckets:
             spans = ", ".join("(?, ?)" for _ in buckets)
             boundaries = [value for bucket in buckets for value in bucket]
@@ -398,7 +426,7 @@ def read_equipment_carbon(path, start, end, buckets=()):
                 GROUP BY buckets.start, buckets.finish
                 ORDER BY buckets.start
                 """,
-                (*boundaries, 60 * KG_PER_LB, KG_PER_LB, 60 * KG_PER_LB, KG_PER_LB),
+                (*boundaries, *conversions),
             )
         else:
             estimates = ", ".join(
@@ -409,6 +437,6 @@ def read_equipment_carbon(path, start, end, buckets=()):
                 f"""
                 SELECT ts, {estimates} FROM {source} WHERE ts >= ? AND ts <= ? ORDER BY ts
                 """,
-                (60 * KG_PER_LB, KG_PER_LB, 60 * KG_PER_LB, KG_PER_LB, start, end),
+                (*conversions, start, end),
             )
         return [dict(row) for row in rows.mappings()]

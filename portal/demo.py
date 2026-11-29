@@ -75,7 +75,8 @@ def write_samples(path):
                    path, legacy=None, now=now, egauge_snapshots=snapshots)
     record_equipment_carbon(
         ((now - offset, 5, 0.015 * max(0, math.sin(offset / 7900)),
-          0.1 * max(0, math.sin(offset / 11000)))
+          0.1 * max(0, math.sin(offset / 11000)),
+          0.008 * max(0, math.sin(offset / 6800)) if offset < 5 * DAY else None)
          for offset in chain(older, recent)),
         path, legacy=None, now=now,
     )

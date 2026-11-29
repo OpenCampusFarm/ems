@@ -146,6 +146,7 @@ h3 { font-size: 1.08rem; }
 .grid_l2_w { --accent: var(--grid-l2); }
 .ev_avoided { --accent: var(--carbon); }
 .fan_avoided { --accent: var(--teal); }
+.coolbot_avoided { --accent: var(--pv); }
 .chart, .control-panel { padding: 16px; min-width: 0; }
 .panel-heading, .chart-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px 14px; }
 .chart .muted { font-size: .875rem; }

@@ -30,6 +30,7 @@ import pandas as pd
 from simulation_ems import (
     BATT_SOC_MIN,
     COOLER_COP,
+    COOLER_ELECTRIC_KW,
     DEFAULT_MOER_CSV,
     DEFAULT_OUTDOOR_CSV,
     DEFAULT_WEEK_PV,
@@ -92,6 +93,18 @@ def estimate_fan_avoided_lb(room_f, outdoor_f, fan_kw, net_grid_kw, moer, minute
     # Hold PV, battery dispatch and other loads fixed. Grid export earns no credit.
     without_fans = max(0.0, net_grid_kw + ac_kw - fan_kw)
     return co2_lb(without_fans - max(0.0, net_grid_kw), moer, minutes)
+
+
+def estimate_coolbot_avoided_lb(setpoint_f, outdoor_f, net_grid_kw, moer, minutes):
+    """Estimate the effect of changing the target from the fixed no-EMS setpoint."""
+    cooler = SimFan()  # The cooler simulation uses this model for envelope resistance and AC capacity.
+    # Approximate compressor duty from steady heat gain. Use its input power at the model's reference temperature.
+    kw_per_degree = COOLER_ELECTRIC_KW / (cooler.r * cooler.sensible_kw)
+    fixed_lift = max(0.0, outdoor_f - SETPOINT_NO_EMS)
+    auto_lift = max(0.0, outdoor_f - setpoint_f)
+    extra_grid_kw = (fixed_lift - auto_lift) * kw_per_degree
+    # Hold other loads, PV and battery dispatch fixed. Grid export earns no credit.
+    return co2_lb(max(0.0, net_grid_kw + extra_grid_kw) - max(0.0, net_grid_kw), moer, minutes)
 
 
 # ── Shadow model ──────────────────────────────────────────────────────────────

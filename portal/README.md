@@ -10,7 +10,7 @@ Flask and HTMX console for monitoring and controlling the Campus Farm EMS.
 
 Settings live in `system.db`. The defaults are Fan Auto, CoolBot Auto, and Staged charging. Charts read up to 3,650 days of history from `telemetry.db`.
 
-The CO₂ chart shows two estimates. Ventilation compares four fans in Auto with AC providing the same cooling. Set `CARBON_FAN_POWER_W` in `core/.env` to replace the assumed 124 W total. EV charging compares the estimated solar share of measured charging with the same energy from the grid. Both use WattTime.
+The CO₂ chart shows three WattTime-based estimates. Ventilation compares four fans in Auto with AC providing the same cooling. Set `CARBON_FAN_POWER_W` in `core/.env` to replace the assumed 124 W total. EV charging compares the solar share of measured charging with grid power. CoolBot automation estimates the change in cooling demand versus a fixed 38°F setpoint during periods without ventilation.
 
 ## Setup
 
