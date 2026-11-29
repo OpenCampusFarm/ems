@@ -21,7 +21,6 @@ no EMS control decisions.
 """
 
 import logging
-import sqlite3
 import sys
 import os
 import time
@@ -30,6 +29,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 from dotenv import load_dotenv
+from sqlalchemy.exc import SQLAlchemyError
 
 from carbon_live import STATE_FILE, CarbonTracker, co2_lb, estimate_fan_avoided_lb
 from Loads.openevse import get_status as get_ev_status
@@ -217,7 +217,7 @@ class CarbonPublisher:
                 (sample["ts"], minutes, self._fan_avoided_lb(sample["ts"], sample["grid"], minutes),
                  estimate_ev_avoided_lb(sample, ev_status, self.moer_lb_per_mwh, minutes)),
             ))
-        except (OSError, sqlite3.Error) as exc:
+        except (OSError, SQLAlchemyError) as exc:
             log.warning("[Carbon] Could not save Portal telemetry: %s", exc)
         if self.publish_drupal:
             self._farm_cycle(flow, sample["grid"], ev_status, minutes)

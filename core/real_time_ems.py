@@ -15,7 +15,6 @@ Decision logic (every POLL_INTERVAL seconds):
 import logging
 import os
 import signal
-import sqlite3
 import sys
 import threading
 import time
@@ -26,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import requests
 from dotenv import load_dotenv
+from sqlalchemy.exc import SQLAlchemyError
 
 from dashboard_telemetry import publish
 from system_state import coolbot_control_lock, ev_control_lock, read_state
@@ -172,7 +172,7 @@ def apply_coolbot_target(energy_clean: bool, reported_setpoint: float | None) ->
             # Retry each cycle until CoolBot reports the requested target.
             if target != reported_setpoint:
                 change_setpoint(target)
-    except (OSError, ValueError, sqlite3.Error):
+    except (OSError, ValueError, SQLAlchemyError):
         log.exception("[CoolBot] Unable to apply target settings")
 
 

@@ -46,6 +46,12 @@ This starts supervisord, which manages the following processes:
 | `portal`              | Runs the operator web console                           |
 | `updater`             | Polls GitHub every 2 min and restarts on new commits    |
 
+## Databases
+
+`system.db` stores equipment settings and `telemetry.db` stores readings. Both use local SQLite through SQLAlchemy 2 and open existing files directly. [Connection setup](database.py)
+
+Moving to the Turso Database engine would require importing the telemetry tables as regular tables because the current schema uses `WITHOUT ROWID`. [Turso compatibility](https://github.com/tursodatabase/turso/blob/main/COMPAT.md)
+
 ## Auto-update
 
 `update.sh` runs in a loop, pulling from GitHub every 2 minutes. If new commits are detected it runs `sudo systemctl restart ems` to restart the whole stack. No change means no restart.

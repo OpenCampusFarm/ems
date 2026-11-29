@@ -6,7 +6,6 @@ import json
 import logging
 import os
 import secrets
-import sqlite3
 import sys
 import time
 from collections import deque
@@ -19,6 +18,7 @@ from xmlrpc.client import Error as RPCError
 import requests
 from dotenv import load_dotenv
 from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
+from sqlalchemy.exc import SQLAlchemyError
 
 from coolbot_monitor import STALE_SECONDS, CoolBotMonitor
 from process_control import restart_program, service_info, service_status
@@ -207,7 +207,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
     def controller_cards(message=None, error=None, *, manual_open=False, current_only=False):
         try:
             state = read_state(database)
-        except (OSError, ValueError, sqlite3.Error):
+        except (OSError, ValueError, SQLAlchemyError):
             log.exception("[Portal] Unable to read controller settings")
             state = None
             error = "Controller settings are unavailable. Check system.db."
@@ -252,7 +252,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             save_coolbot_targets(clean_f, other_f, database)
         except ValueError as error:
             return controls_response(error=str(error))
-        except (OSError, sqlite3.Error):
+        except (OSError, SQLAlchemyError):
             log.exception("[Portal] Unable to save CoolBot targets")
             return controls_response(error="Could not save the CoolBot targets.")
         log.info("[Portal] CoolBot targets saved: clean=%d°F, otherwise=%d°F", clean_f, other_f)
@@ -280,12 +280,12 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                         if not demo:
                             restart_program("ems" if target == "charging_policy" else target)
                         mark_applied(target, database)
-                    except (OSError, ValueError, HTTPException, RPCError, sqlite3.Error):
+                    except (OSError, ValueError, HTTPException, RPCError, SQLAlchemyError):
                         log.exception("[Portal] Unable to apply %s %s", label, mode)
                         return controls_response(error=f"{label} was saved. The process change could not be confirmed. Retry to apply it.")
         except BlockingIOError:
             return controls_response(error="A mode change is in progress. Try again shortly.")
-        except (OSError, sqlite3.Error):
+        except (OSError, SQLAlchemyError):
             log.exception("[Portal] Unable to save %s %s", label, mode)
             return controls_response(error=f"Could not save {label.lower()}.")
         log.info("[Portal] %s applied: %s", label, mode)
@@ -321,7 +321,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             log.info("[Portal] Manual EV charging requested %d A", amps)
         except BlockingIOError:
             error = "A mode change is in progress. Try again shortly."
-        except (requests.RequestException, OSError, sqlite3.Error):
+        except (requests.RequestException, OSError, SQLAlchemyError):
             log.exception("[Portal] Could not confirm manual EV current")
             error = "Could not confirm the charging current. Check OpenEVSE and try again."
         except ValueError as exc:
@@ -388,7 +388,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                 period, rows = PERIODS[range_key], []
             else:
                 period, rows, _ = read_chart(range_key, view, now, metric=metric)
-        except (OSError, sqlite3.Error, ValueError):
+        except (OSError, SQLAlchemyError, ValueError):
             log.exception("[Portal] Could not export %s chart", chart)
             abort(503, "Telemetry is temporarily unavailable.")
 
@@ -423,13 +423,13 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                 )
                 if not latest:
                     latest = sample
-            except (OSError, sqlite3.Error):
+            except (OSError, SQLAlchemyError):
                 log.exception("[Portal] Could not read telemetry")
                 meter_rows[chart] = []
                 unavailable = True
         try:
             chart_periods["carbon"], carbon_rows, _ = read_chart(ranges["carbon"], CARBON_VIEW, now)
-        except (OSError, sqlite3.Error):
+        except (OSError, SQLAlchemyError):
             log.exception("[Portal] Could not read carbon estimates")
             carbon_rows = []
         carbon_totals = {}
@@ -441,14 +441,14 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         diagnostics = {}
         try:
             diagnostics_time, diagnostics = read_solark_workdata(telemetry, now)
-        except (OSError, sqlite3.Error, ValueError):
+        except (OSError, SQLAlchemyError, ValueError):
             log.exception("[Portal] Could not read Sol-Ark diagnostics")
         egauge_details = {}
         try:
             for source, (stamp, readings) in read_egauge_snapshots(telemetry).items():
                 formatted_time = datetime.fromtimestamp(stamp, FARM_TIME).strftime("%b %d, %H:%M")
                 egauge_details[source] = (formatted_time, readings, now - stamp > GAP)
-        except (OSError, sqlite3.Error, ValueError):
+        except (OSError, SQLAlchemyError, ValueError):
             log.exception("[Portal] Could not read eGauge details")
         fields = {key: diagnostic_field(key) for key in diagnostics}
         measurable, chosen = diagnostics_selection(diagnostics)
@@ -460,7 +460,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                     chart_periods["solark"], solark_rows, _ = read_chart(
                         ranges["solark"], solark_view, now, metric=chosen,
                     )
-                except (OSError, sqlite3.Error, ValueError):
+                except (OSError, SQLAlchemyError, ValueError):
                     log.exception("[Portal] Could not read historical Sol-Ark diagnostics")
         status = json.loads(latest.get("solark_status") or "{}")
         coolbot = read_coolbot() if read_coolbot else None

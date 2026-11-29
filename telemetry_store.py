@@ -3,12 +3,12 @@
 import json
 import logging
 import os
-import sqlite3
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from math import isfinite
 from pathlib import Path
 
+from database import enable_sqlite_wal, sqlite_engine
 from system_state import DATABASE
 
 TELEMETRY_DB = Path(os.environ.get("EMS_TELEMETRY_DB", DATABASE.with_name("telemetry.db")))
@@ -16,6 +16,7 @@ LEGACY_TELEMETRY = Path(os.environ.get("EMS_TELEMETRY", DATABASE.with_name("ems-
 RETENTION_DAYS = 3650
 DAY = 86400
 KG_PER_LB = 0.45359237
+SQLITE_TIMEOUT = 2
 
 log = logging.getLogger(__name__)
 
@@ -110,49 +111,60 @@ def _legacy_samples(path):
     return samples if isinstance(samples, list) else []
 
 
+def _execute_many(db, sql, rows):
+    batch = list(rows)
+    if batch:
+        db.exec_driver_sql(sql, batch)
+
+
+def _schema_version(db):
+    return db.exec_driver_sql("PRAGMA user_version").scalar_one()
+
+
 def _begin_write(db, legacy, cutoff):
-    if db.execute("PRAGMA user_version").fetchone()[0] == 0:
-        db.execute("PRAGMA journal_mode=WAL")
-    db.execute("BEGIN IMMEDIATE")
-    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if _schema_version(db) == 0:
+        enable_sqlite_wal(db, SQLITE_TIMEOUT)
+    db.exec_driver_sql("BEGIN IMMEDIATE")
+    version = _schema_version(db)
     if version == 0:
-        db.execute(SCHEMA)
-        db.executemany(INSERT, _values(_legacy_samples(legacy), cutoff))
+        db.exec_driver_sql(SCHEMA)
+        _execute_many(db, INSERT, _values(_legacy_samples(legacy), cutoff))
     if version < 2:
-        db.execute(CARBON_SCHEMA)
+        db.exec_driver_sql(CARBON_SCHEMA)
     if 1 <= version < 3:
-        db.execute("ALTER TABLE samples ADD COLUMN ev_current_a REAL")
+        db.exec_driver_sql("ALTER TABLE samples ADD COLUMN ev_current_a REAL")
     if 1 <= version < 4:
-        db.execute("ALTER TABLE samples ADD COLUMN coolbot_setpoint_f REAL")
+        db.exec_driver_sql("ALTER TABLE samples ADD COLUMN coolbot_setpoint_f REAL")
     if 1 <= version < 5:
         for column in EXTRA_COLUMNS:
-            db.execute(f"ALTER TABLE samples ADD COLUMN {column}")
+            db.exec_driver_sql(f"ALTER TABLE samples ADD COLUMN {column}")
     if 1 <= version < 6:
         for column in SOLARK_COLUMNS:
-            db.execute(f"ALTER TABLE samples ADD COLUMN {column}")
+            db.exec_driver_sql(f"ALTER TABLE samples ADD COLUMN {column}")
     if version < 6:
-        db.execute(WORKDATA_SCHEMA)
+        db.exec_driver_sql(WORKDATA_SCHEMA)
     if version < 7:
-        db.execute(EGAUGE_SCHEMA)
+        db.exec_driver_sql(EGAUGE_SCHEMA)
     if version < 8:
-        db.execute("ALTER TABLE carbon_samples ADD COLUMN fan_avoided_lb REAL")
+        db.exec_driver_sql("ALTER TABLE carbon_samples ADD COLUMN fan_avoided_lb REAL")
     if version < 9:
-        db.execute(EQUIPMENT_CARBON_SCHEMA)
-        db.execute(
+        db.exec_driver_sql(EQUIPMENT_CARBON_SCHEMA)
+        db.exec_driver_sql(
             """INSERT INTO equipment_carbon_samples (ts, minutes, fan_avoided_lb)
                SELECT ts, minutes, fan_avoided_lb FROM carbon_samples WHERE fan_avoided_lb IS NOT NULL"""
         )
-        db.execute("PRAGMA user_version=9")
+        db.exec_driver_sql("PRAGMA user_version=9")
 
 
 def record_samples(samples, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY, *, now=None, egauge_snapshots=()):
     """Append power measurements, import legacy telemetry, and prune old rows."""
     cutoff = (time.time() if now is None else now) - RETENTION_DAYS * DAY
-    with closing(sqlite3.connect(path, timeout=2)) as db, db:
+    with sqlite_engine(path, timeout=SQLITE_TIMEOUT).begin() as db:
         _begin_write(db, legacy, cutoff)
-        db.executemany(INSERT, _values(samples, cutoff))
-        db.execute("DELETE FROM samples WHERE ts < ?", (cutoff,))
-        db.executemany(
+        _execute_many(db, INSERT, _values(samples, cutoff))
+        db.exec_driver_sql("DELETE FROM samples WHERE ts < ?", (cutoff,))
+        _execute_many(
+            db,
             """INSERT INTO egauge_snapshots (source, ts, readings) VALUES (?, ?, ?)
                ON CONFLICT(source) DO UPDATE SET ts = excluded.ts, readings = excluded.readings
                WHERE excluded.ts >= egauge_snapshots.ts""",
@@ -164,47 +176,46 @@ def record_samples(samples, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY, *, now=N
 def read_egauge_snapshots(path):
     if not path.exists():
         return {}
-    uri = path.resolve().as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
-        if db.execute("PRAGMA user_version").fetchone()[0] < 7:
+    with sqlite_engine(path, read_only=True, timeout=SQLITE_TIMEOUT).connect() as db:
+        if _schema_version(db) < 7:
             return {}
         return {source: (stamp, json.loads(readings))
-                for source, stamp, readings in db.execute("SELECT source, ts, readings FROM egauge_snapshots")}
+                for source, stamp, readings in db.exec_driver_sql("SELECT source, ts, readings FROM egauge_snapshots")}
 
 
 def record_equipment_carbon(samples, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY, *, now=None):
     """Save interval end, minutes, and estimated fan and EV savings in pounds."""
     cutoff = (time.time() if now is None else now) - RETENTION_DAYS * DAY
-    with closing(sqlite3.connect(path, timeout=2)) as db, db:
+    with sqlite_engine(path, timeout=SQLITE_TIMEOUT).begin() as db:
         _begin_write(db, legacy, cutoff)
-        db.executemany(
+        _execute_many(
+            db,
             """INSERT OR REPLACE INTO equipment_carbon_samples
                (ts, minutes, fan_avoided_lb, ev_avoided_lb) VALUES (?, ?, ?, ?)""",
             ((stamp, minutes, fan_lb if numeric(fan_lb) else None, ev_lb if numeric(ev_lb) else None)
              for stamp, minutes, fan_lb, ev_lb in samples if numeric(stamp) and stamp >= cutoff),
         )
-        db.execute("DELETE FROM equipment_carbon_samples WHERE ts < ?", (cutoff,))
+        db.exec_driver_sql("DELETE FROM equipment_carbon_samples WHERE ts < ?", (cutoff,))
 
 
 def record_solark_workdata(stamp, readings, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY, *, now=None):
     cutoff = (time.time() if now is None else now) - RETENTION_DAYS * DAY
     if not numeric(stamp) or stamp < cutoff or not readings:
         return
-    with closing(sqlite3.connect(path, timeout=2)) as db, db:
+    with sqlite_engine(path, timeout=SQLITE_TIMEOUT).begin() as db:
         _begin_write(db, legacy, cutoff)
-        db.execute("INSERT OR REPLACE INTO solark_workdata VALUES (?, ?)",
-                   (stamp, json.dumps(readings, separators=(",", ":"), allow_nan=False)))
-        db.execute("DELETE FROM solark_workdata WHERE ts < ?", (cutoff,))
+        db.exec_driver_sql("INSERT OR REPLACE INTO solark_workdata VALUES (?, ?)",
+                           (stamp, json.dumps(readings, separators=(",", ":"), allow_nan=False)))
+        db.exec_driver_sql("DELETE FROM solark_workdata WHERE ts < ?", (cutoff,))
 
 
 def read_solark_workdata(path, end):
     if not path.exists():
         return None, {}
-    uri = path.resolve().as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
-        if db.execute("PRAGMA user_version").fetchone()[0] < 6:
+    with sqlite_engine(path, read_only=True, timeout=SQLITE_TIMEOUT).connect() as db:
+        if _schema_version(db) < 6:
             return None, {}
-        row = db.execute(
+        row = db.exec_driver_sql(
             "SELECT ts, readings FROM solark_workdata WHERE ts <= ? ORDER BY ts DESC LIMIT 1", (end,)
         ).fetchone()
     return (row[0], json.loads(row[1])) if row else (None, {})
@@ -214,13 +225,11 @@ def read_solark_history(path, metric, start, end, buckets):
     # Read one register from each record. Unitless strings and invalid values leave gaps.
     field = "$." + json.dumps(metric, ensure_ascii=False)
     value = "CASE WHEN json_type(readings, ?) IN ('integer', 'real') THEN json_extract(readings, ?) END"
-    uri = path.resolve().as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
-        db.row_factory = sqlite3.Row
+    with sqlite_engine(path, read_only=True, timeout=SQLITE_TIMEOUT).connect() as db:
         if buckets:
             spans = ", ".join("(?, ?)" for _ in buckets)
             boundaries = [value for bucket in buckets for value in bucket]
-            rows = db.execute(
+            rows = db.exec_driver_sql(
                 f"""WITH buckets(start, finish) AS (VALUES {spans})
                     SELECT (start + finish) / 2.0 AS ts, start AS bucket_start, finish AS bucket_end,
                            AVG({value}) AS reading
@@ -230,15 +239,15 @@ def read_solark_history(path, metric, start, end, buckets):
                 (*boundaries, field, field),
             )
         else:
-            rows = db.execute(
+            rows = db.exec_driver_sql(
                 f"""SELECT ts, {value} AS reading FROM solark_workdata
                     WHERE ts >= ? AND ts <= ? ORDER BY ts""", (field, field, start, end),
             )
-        return [dict(row) for row in rows]
+        return [dict(row) for row in rows.mappings()]
 
 
 def _power_chart_fields(db):
-    available = {column[1] for column in db.execute("PRAGMA table_info(samples)")}
+    available = {column[1] for column in db.exec_driver_sql("PRAGMA table_info(samples)")}
     fields = {field: f"samples.{field}" for field in POWER_CHART_FIELDS if field in available}
     # Legacy grid readings were from eGauge, and legacy EV readings were from OpenEVSE.
     meter_fields = {
@@ -256,19 +265,18 @@ def _power_chart_fields(db):
 
 
 def _dashboard_rows(db, start, end, buckets):
-    db.row_factory = sqlite3.Row
     fields, meter_fields = _power_chart_fields(db)
     meter_columns = ", ".join(f"{expr} AS {name}" for name, expr in meter_fields.items())
-    latest = db.execute(
+    latest = db.exec_driver_sql(
         f"SELECT *, {meter_columns} FROM samples WHERE ts >= ? AND ts <= ? ORDER BY ts DESC LIMIT 1",
         (end - RETENTION_DAYS * DAY, end),
-    ).fetchone()
+    ).mappings().one_or_none()
     if buckets:
         # The primary key allows an indexed scan over each bucket's time range.
         spans = ", ".join("(?, ?)" for _ in buckets)
         boundaries = [value for bucket in buckets for value in bucket]
         averages = ", ".join(f"AVG({expr}) AS {name}" for name, expr in fields.items())
-        rows = db.execute(
+        rows = db.exec_driver_sql(
             f"""
             WITH buckets(start, finish) AS (VALUES {spans})
             SELECT (buckets.start + buckets.finish) / 2.0 AS ts,
@@ -279,15 +287,15 @@ def _dashboard_rows(db, start, end, buckets):
             GROUP BY buckets.start, buckets.finish
             ORDER BY buckets.start
             """,
-            boundaries,
+            tuple(boundaries),
         )
     else:
         columns = ", ".join(f"{expr} AS {name}" for name, expr in fields.items())
-        rows = db.execute(
+        rows = db.exec_driver_sql(
             f"SELECT ts, {columns} FROM samples WHERE ts >= ? AND ts <= ? ORDER BY ts",
             (start, end),
         )
-    return dict(latest) if latest is not None else {}, [dict(row) for row in rows]
+    return dict(latest) if latest is not None else {}, [dict(row) for row in rows.mappings()]
 
 
 @contextmanager
@@ -298,17 +306,16 @@ def _dashboard_connection(path, legacy, end):
     except FileNotFoundError:
         pass
     else:
-        uri = path.resolve().as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
-            db.execute("BEGIN")
-            if db.execute("PRAGMA user_version").fetchone()[0] != 0:
+        with sqlite_engine(path, read_only=True, timeout=SQLITE_TIMEOUT).connect() as db:
+            db.exec_driver_sql("BEGIN")
+            if _schema_version(db) != 0:
                 yield db
                 return
 
     # The Pi may start the portal before the first successful EMS cycle.
-    with closing(sqlite3.connect(":memory:")) as db:
-        db.execute(SCHEMA)
-        db.executemany(INSERT, _values(_legacy_samples(legacy), end - RETENTION_DAYS * DAY))
+    with sqlite_engine(None).connect() as db:
+        db.exec_driver_sql(SCHEMA)
+        _execute_many(db, INSERT, _values(_legacy_samples(legacy), end - RETENTION_DAYS * DAY))
         yield db
 
 
@@ -324,21 +331,20 @@ def read_power_history_start(path, legacy, end, series):
         present = " OR ".join(f"({fields[key]}) IS NOT NULL" for key in series if key in fields)
         if not present:
             return None
-        return db.execute(
+        return db.exec_driver_sql(
             f"SELECT MIN(ts) FROM samples WHERE ts >= ? AND ts <= ? AND ({present})",
             (end - RETENTION_DAYS * DAY, end),
-        ).fetchone()[0]
+        ).scalar_one()
 
 
 def read_solark_history_start(path, metric, end):
     field = "$." + json.dumps(metric, ensure_ascii=False)
-    uri = path.resolve().as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
-        return db.execute(
+    with sqlite_engine(path, read_only=True, timeout=SQLITE_TIMEOUT).connect() as db:
+        return db.exec_driver_sql(
             """SELECT MIN(ts) FROM solark_workdata WHERE ts >= ? AND ts <= ?
                AND json_type(readings, ?) IN ('integer', 'real')""",
             (end - RETENTION_DAYS * DAY, end, field),
-        ).fetchone()[0]
+        ).scalar_one()
 
 
 def _carbon_chart_fields(version):
@@ -350,29 +356,26 @@ def _carbon_chart_fields(version):
 def read_equipment_carbon_start(path, end):
     if not path.exists():
         return None
-    uri = path.resolve().as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
-        db.execute("BEGIN")
-        version = db.execute("PRAGMA user_version").fetchone()[0]
+    with sqlite_engine(path, read_only=True, timeout=SQLITE_TIMEOUT).connect() as db:
+        db.exec_driver_sql("BEGIN")
+        version = _schema_version(db)
         if version < 8:
             return None
         source, fields = _carbon_chart_fields(version)
         present = " OR ".join(f"{field} IS NOT NULL" for field in fields.values())
-        return db.execute(
+        return db.exec_driver_sql(
             f"SELECT MIN(ts) FROM {source} WHERE ts >= ? AND ts <= ? AND ({present})",
             (end - RETENTION_DAYS * DAY, end),
-        ).fetchone()[0]
+        ).scalar_one()
 
 
 def read_equipment_carbon(path, start, end, buckets=()):
     """Return fan and EV savings as kg/h rates and kg totals."""
     if not path.exists():
         return []
-    uri = path.resolve().as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
-        db.row_factory = sqlite3.Row
-        db.execute("BEGIN")
-        version = db.execute("PRAGMA user_version").fetchone()[0]
+    with sqlite_engine(path, read_only=True, timeout=SQLITE_TIMEOUT).connect() as db:
+        db.exec_driver_sql("BEGIN")
+        version = _schema_version(db)
         if version < 8:
             return []
         source, fields = _carbon_chart_fields(version)
@@ -384,7 +387,7 @@ def read_equipment_carbon(path, start, end, buckets=()):
                 f"SUM({field}) * ? AS {key}_avoided_kg"
                 for key, field in fields.items()
             )
-            rows = db.execute(
+            rows = db.exec_driver_sql(
                 f"""
                 WITH buckets(start, finish) AS (VALUES {spans})
                 SELECT (buckets.start + buckets.finish) / 2.0 AS ts,
@@ -402,10 +405,10 @@ def read_equipment_carbon(path, start, end, buckets=()):
                 f"{field} * ? / minutes AS {key}_avoided, {field} * ? AS {key}_avoided_kg"
                 for key, field in fields.items()
             )
-            rows = db.execute(
+            rows = db.exec_driver_sql(
                 f"""
                 SELECT ts, {estimates} FROM {source} WHERE ts >= ? AND ts <= ? ORDER BY ts
                 """,
                 (60 * KG_PER_LB, KG_PER_LB, 60 * KG_PER_LB, KG_PER_LB, start, end),
             )
-        return [dict(row) for row in rows]
+        return [dict(row) for row in rows.mappings()]

@@ -2,8 +2,9 @@
 
 import json
 import logging
-import sqlite3
 import time
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from telemetry_store import numeric, record_samples
 
@@ -102,5 +103,5 @@ def publish(power, egauge, ev, room_temp, moer, policy, *, coolbot_setpoint_f=No
     )
     try:
         record_samples((sample,), egauge_snapshots=snapshots)
-    except (OSError, sqlite3.Error) as exc:
+    except (OSError, SQLAlchemyError) as exc:
         log.warning("Could not publish portal telemetry: %s", exc)

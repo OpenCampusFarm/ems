@@ -8,6 +8,7 @@ dependencies = [
     "flask>=3.1,<4",
     "python-dotenv>=1.0,<2",
     "requests>=2.32,<3",
+    "sqlalchemy>=2.0.45,<3",
     "waitress>=3,<4",
     "websockets>=14,<17",
 ]

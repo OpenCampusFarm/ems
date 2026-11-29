@@ -1,12 +1,14 @@
 """Shared settings for the fan, EMS, and operator portal."""
 
 import os
-import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from sqlalchemy import column, or_, select, table
+
 from core.ev_current_policy import EV_STAGED_AMPS, MIN_CURRENT_AMPS
+from database import sqlite_engine
 
 ROOT = Path(__file__).resolve().parent
 DATABASE = Path(os.environ.get("EMS_SYSTEM_DB", ROOT / "system.db"))
@@ -33,10 +35,10 @@ ADDED_COLUMNS = {
         f"AND (ev_manual_amps = 0 OR ev_manual_amps BETWEEN {EV_MIN_A} AND {EV_MAX_A})))"
     ),
 }
-for column in ("coolbot_clean_f", "coolbot_other_f"):
-    ADDED_COLUMNS[column] = (
-        f"INTEGER NOT NULL DEFAULT {DEFAULTS[column]} "
-        f"CHECK (typeof({column}) = 'integer' AND {column} BETWEEN {COOLBOT_MIN_F} AND {COOLBOT_MAX_F})"
+for name in ("coolbot_clean_f", "coolbot_other_f"):
+    ADDED_COLUMNS[name] = (
+        f"INTEGER NOT NULL DEFAULT {DEFAULTS[name]} "
+        f"CHECK (typeof({name}) = 'integer' AND {name} BETWEEN {COOLBOT_MIN_F} AND {COOLBOT_MAX_F})"
     )
 
 SCHEMA = f"""
@@ -49,6 +51,8 @@ CREATE TABLE IF NOT EXISTS system (
     {", ".join(f"{name} {definition}" for name, definition in ADDED_COLUMNS.items())}
 )
 """
+SETTINGS = table("system", *(column(name) for name in ("id", "fan", "fan_pending", *ADDED_COLUMNS)))
+SYSTEM_ROW = SETTINGS.c.id == 1
 
 
 def read_state(path=DATABASE):
@@ -57,9 +61,8 @@ def read_state(path=DATABASE):
         path.stat()
     except FileNotFoundError:
         return defaults
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        db.row_factory = sqlite3.Row
-        row = db.execute("SELECT * FROM system WHERE id = 1").fetchone()
+    with sqlite_engine(path, read_only=True).connect() as db:
+        row = db.exec_driver_sql("SELECT * FROM system WHERE id = 1").mappings().one_or_none()
     if row is None:
         raise ValueError("system.db is missing its system settings row")
     settings = dict(row)
@@ -76,9 +79,10 @@ def _initialize(path):
         # Publish a complete database so a controller can read it during startup.
         with TemporaryDirectory(prefix=".system-db-", dir=path.parent) as directory:
             temporary = Path(directory) / path.name
-            with closing(sqlite3.connect(temporary)) as db, db:
-                db.execute(SCHEMA)
-                db.execute("INSERT INTO system (id, fan) VALUES (1, ?)", (DEFAULTS["fan"],))
+            with sqlite_engine(temporary).begin() as db:
+                db.exec_driver_sql("BEGIN IMMEDIATE")
+                db.exec_driver_sql(SCHEMA)
+                db.execute(SETTINGS.insert().values(id=1, fan=DEFAULTS["fan"]))
             try:
                 os.link(temporary, path)
             except FileExistsError:
@@ -88,38 +92,35 @@ def _initialize(path):
 @contextmanager
 def _edit_state(path):
     _initialize(path)
-    with closing(sqlite3.connect(path)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
-        columns = {column[1] for column in db.execute("PRAGMA table_info(system)")}
+    with sqlite_engine(path).begin() as db:
+        db.exec_driver_sql("BEGIN IMMEDIATE")
+        columns = {row[1] for row in db.exec_driver_sql("PRAGMA table_info(system)")}
         for name, definition in ADDED_COLUMNS.items():
             if name not in columns:
-                db.execute(f"ALTER TABLE system ADD COLUMN {name} {definition}")
+                db.exec_driver_sql(f"ALTER TABLE system ADD COLUMN {name} {definition}")
         if "coolbot" not in columns:
-            db.execute("UPDATE system SET coolbot = 'off' WHERE ems = 'off'")
+            db.exec_driver_sql("UPDATE system SET coolbot = 'off' WHERE ems = 'off'")
         yield db
 
 
 def save_mode(target, mode, path=DATABASE):
     if mode not in MODES[target]:
         raise ValueError("Invalid controller mode")
+    setting = SETTINGS.c[target]
+    update = SETTINGS.update().where(SYSTEM_ROW).values({setting: mode})
     if target == "coolbot":
         with coolbot_control_lock(path), _edit_state(path) as db:
-            result = db.execute("UPDATE system SET coolbot = ? WHERE id = 1 AND coolbot != ?", (mode, mode))
-        return bool(result.rowcount)
+            return bool(db.execute(update.where(setting != mode)).rowcount)
+    pending = SETTINGS.c[f"{target}_pending"]
+    update = update.values({pending: 1})
+    changed = setting != mode
+    if target == "charging_policy":
+        update = update.values(ev_manual_amps=None)
+        changed = or_(changed, SETTINGS.c.ev_manual_amps.is_not(None))
     with _edit_state(path) as db:
-        if target == "charging_policy":
-            result = db.execute(
-                "UPDATE system SET charging_policy = ?, charging_policy_pending = 1, ev_manual_amps = NULL "
-                "WHERE id = 1 AND (charging_policy != ? OR ev_manual_amps IS NOT NULL)",
-                (mode, mode),
-            )
-        else:
-            result = db.execute(
-                f"UPDATE system SET {target} = ?, {target}_pending = 1 WHERE id = 1 AND {target} != ?",
-                (mode, mode),
-            )
-        row = db.execute(f"SELECT {target}_pending FROM system WHERE id = 1").fetchone()
-    return bool(result.rowcount or row[0])
+        result = db.execute(update.where(changed))
+        needs_restart = db.execute(select(pending).where(SYSTEM_ROW)).scalar_one()
+    return bool(result.rowcount or needs_restart)
 
 
 @contextmanager
@@ -150,7 +151,7 @@ def edit_ev_current(amps, path=DATABASE):
     if type(amps) is not int or not (amps == 0 or EV_MIN_A <= amps <= EV_MAX_A):
         raise ValueError(f"Choose 0 A to pause or {EV_MIN_A}–{EV_MAX_A} A to charge.")
     with _edit_state(path) as db:
-        result = db.execute("UPDATE system SET ev_manual_amps = ? WHERE id = 1", (amps,))
+        result = db.execute(SETTINGS.update().where(SYSTEM_ROW).values(ev_manual_amps=amps))
         if result.rowcount != 1:
             raise ValueError("system.db is missing its system settings row")
         yield
@@ -164,8 +165,9 @@ def save_coolbot_targets(clean_f, other_f, path=DATABASE):
         raise ValueError("The clean-energy target must be at or below the Otherwise target.")
     with _edit_state(path) as db:
         result = db.execute(
-            "UPDATE system SET coolbot_clean_f = ?, coolbot_other_f = ? WHERE id = 1 AND coolbot = 'auto'",
-            (clean_f, other_f),
+            SETTINGS.update()
+            .where(SYSTEM_ROW, SETTINGS.c.coolbot == "auto")
+            .values(coolbot_clean_f=clean_f, coolbot_other_f=other_f)
         )
         if result.rowcount != 1:
             raise ValueError("Choose CoolBot Auto before saving temperature targets.")
@@ -174,5 +176,5 @@ def save_coolbot_targets(clean_f, other_f, path=DATABASE):
 def mark_applied(target, path=DATABASE):
     if target not in RESTART_MODES:
         raise ValueError("Invalid controller")
-    with closing(sqlite3.connect(path)) as db, db:
-        db.execute(f"UPDATE system SET {target}_pending = 0 WHERE id = 1")
+    with sqlite_engine(path).begin() as db:
+        db.execute(SETTINGS.update().where(SYSTEM_ROW).values({SETTINGS.c[f"{target}_pending"]: 0}))
