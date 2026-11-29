@@ -78,7 +78,7 @@ def _disk(path):
     if total <= 0 or not 0 <= free <= total:
         return None
     capacity = f"{free / GIB:.1f} GiB" if free >= GIB else f"{free / 1024 ** 2:.0f} MiB"
-    return f"{capacity} · {free / total:.0%}"
+    return f"{capacity} · {free / total:.0%} free"
 
 
 class PiMonitor:

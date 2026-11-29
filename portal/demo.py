@@ -52,7 +52,7 @@ def sample_outdoor():
 
 
 def sample_pi():
-    return PiReading("3d 8h", "12%", "0.9 / 3.8 GiB · 24%", "44.3 °C", "18.6 GiB · 65%")
+    return PiReading("3d 8h", "12%", "0.9 / 3.8 GiB · 24%", "44.3 °C", "18.6 GiB · 65% free")
 
 
 def write_samples(path):
