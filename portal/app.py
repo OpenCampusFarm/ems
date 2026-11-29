@@ -70,7 +70,7 @@ def chart_csv(rows, period, view):
     if "reading" in view.series:
         columns[0] = ("reading", f"Sol-Ark reading: {columns[0][1]}")
     if view is CARBON_VIEW:
-        columns.extend((f"{key}_kg", f"{label} (kg)") for key, label in view.series.items())
+        columns.extend((f"{key}_lb", f"{label} (lb)") for key, label in view.series.items())
 
     def timestamp(value):
         return datetime.fromtimestamp(value, FARM_TIME).isoformat(timespec="seconds")
@@ -439,7 +439,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             carbon_rows = []
         carbon_totals = {}
         for key in CARBON_VIEW.series:
-            field = f"{key}_kg"
+            field = f"{key}_lb"
             values = [row[field] for row in carbon_rows if numeric(row[field])]
             carbon_totals[key] = sum(values) if values else None
         diagnostics_time = None

@@ -95,7 +95,7 @@ function setupChart(viewport) {
             const value = document.createElement("dd");
             value.textContent = item ? `${item.value.toLocaleString("en-US", {
                 maximumFractionDigits: precision,
-                minimumFractionDigits: unit === "kg/h" ? 2 : 0,
+                minimumFractionDigits: unit === "lb/h" ? 2 : 0,
             })} ${unit}` : "—";
             if (item && Math.floor(item.ts / 60) !== Math.floor(point.ts / 60)) {
                 const time = document.createElement("time");

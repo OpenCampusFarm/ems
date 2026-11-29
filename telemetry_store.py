@@ -15,7 +15,6 @@ TELEMETRY_DB = Path(os.environ.get("EMS_TELEMETRY_DB", DATABASE.with_name("telem
 LEGACY_TELEMETRY = Path(os.environ.get("EMS_TELEMETRY", DATABASE.with_name("ems-telemetry.json")))
 RETENTION_DAYS = 3650
 DAY = 86400
-KG_PER_LB = 0.45359237
 SQLITE_TIMEOUT = 2
 
 log = logging.getLogger(__name__)
@@ -397,7 +396,7 @@ def read_equipment_carbon_start(path, end):
 
 
 def read_equipment_carbon(path, start, end, buckets=()):
-    """Return equipment savings as kg/h rates and kg totals."""
+    """Return equipment savings as lb/h rates and lb totals."""
     if not path.exists():
         return []
     with sqlite_engine(path, read_only=True, timeout=SQLITE_TIMEOUT).connect() as db:
@@ -406,13 +405,12 @@ def read_equipment_carbon(path, start, end, buckets=()):
         if version < 8:
             return []
         source, fields = _carbon_chart_fields(version)
-        conversions = (60 * KG_PER_LB, KG_PER_LB) * len(fields)
         if buckets:
             spans = ", ".join("(?, ?)" for _ in buckets)
             boundaries = [value for bucket in buckets for value in bucket]
             estimates = ", ".join(
-                f"SUM({field}) * ? / SUM(CASE WHEN {field} IS NOT NULL THEN minutes END) AS {key}_avoided, "
-                f"SUM({field}) * ? AS {key}_avoided_kg"
+                f"SUM({field}) * 60.0 / SUM(CASE WHEN {field} IS NOT NULL THEN minutes END) AS {key}_avoided, "
+                f"SUM({field}) AS {key}_avoided_lb"
                 for key, field in fields.items()
             )
             rows = db.exec_driver_sql(
@@ -426,17 +424,17 @@ def read_equipment_carbon(path, start, end, buckets=()):
                 GROUP BY buckets.start, buckets.finish
                 ORDER BY buckets.start
                 """,
-                (*boundaries, *conversions),
+                tuple(boundaries),
             )
         else:
             estimates = ", ".join(
-                f"{field} * ? / minutes AS {key}_avoided, {field} * ? AS {key}_avoided_kg"
+                f"{field} * 60.0 / minutes AS {key}_avoided, {field} AS {key}_avoided_lb"
                 for key, field in fields.items()
             )
             rows = db.exec_driver_sql(
                 f"""
                 SELECT ts, {estimates} FROM {source} WHERE ts >= ? AND ts <= ? ORDER BY ts
                 """,
-                (*conversions, start, end),
+                (start, end),
             )
         return [dict(row) for row in rows.mappings()]

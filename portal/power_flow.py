@@ -56,7 +56,7 @@ EGAUGE_VIEW = ChartView("Grid and circuit power", "W", 1000, 0, {
     "cooler_w": "Cooler circuit power",
     "egauge_ev_w": "EV circuit power",
 })
-CARBON_VIEW = ChartView("Estimated CO₂ avoided", "kg/h", 0.25, 3, {
+CARBON_VIEW = ChartView("Estimated CO₂ avoided", "lb/h", 0.5, 3, {
     "fan_avoided": "Ventilation fans",
     "ev_avoided": "EV charging",
     "coolbot_avoided": "CoolBot automation",
