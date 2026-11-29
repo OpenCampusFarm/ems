@@ -33,7 +33,7 @@
     {% endfor %}
 </nav>
 {% endmacro %}
-{% macro chart_panel(chart, view, chart_key, viewport_id, note=None) %}
+{% macro chart_panel(chart, view, chart_key, viewport_id, download, note=None) %}
 <div class="panel chart">
     <div class="panel-heading">
         <h3>{{ view.label }}</h3><span class="muted">{% if view.unit %}{{ view.unit }} · {% endif %}{{ chart_periods[chart_key].summary }} · ET</span>
@@ -51,6 +51,7 @@
     {% else %}
     <div class="empty"><strong>No readings in this time range</strong></div>
     {% endif %}
+    {{ download }}
 </div>
 {% endmacro %}
 <div id="monitoring" hx-get="{{ chart_url('monitoring') }}"
@@ -104,8 +105,8 @@
             </div>
             {% endfor %}
         </div>
-        {{ chart_panel(overview, overview_view, 'overview', 'power-chart-viewport', 'Negative Sol-Ark grid power = export.') }}
-        {{ csv_download('overview', 'Farm overview') }}
+        {{ chart_panel(overview, overview_view, 'overview', 'power-chart-viewport',
+                       csv_download('overview', 'Farm overview'), 'Negative Sol-Ark grid power = export.') }}
     </section>
     <section class="monitoring-group" aria-labelledby="solark-heading">
         <h2 id="solark-heading">Sol-Ark</h2>
@@ -118,6 +119,7 @@
             {{ meter_card('battery_soc', 'Stationary battery charge', latest.get('battery_soc'), '%') }}
         </div>
         {% call chart_panel(solark, solark_view, 'solark', 'solark-chart-viewport',
+                           csv_download('solark', 'Sol-Ark', selected_view, selected_metric if selected_view == 'diagnostics' else none),
                            'Negative grid power = export. Negative battery power = charging.' if selected_view == 'power' else none) %}
             <nav class="periods" aria-label="Sol-Ark chart reading">
                 {% for key, label in [('power', 'Power'), ('charge', 'Battery charge'), ('diagnostics', 'Diagnostics')] %}
@@ -165,7 +167,6 @@
             <p class="muted">Waiting for Sol-Ark diagnostics.</p>
             {% endif %}
         </details>
-        {{ csv_download('solark', 'Sol-Ark', selected_view, selected_metric if selected_view == 'diagnostics' else none) }}
     </section>
     <section class="monitoring-group" aria-labelledby="egauge-heading">
         <h2 id="egauge-heading">eGauge</h2>
@@ -174,7 +175,8 @@
             {{ meter_card(key, label, latest.get(key), 'W') }}
             {% endfor %}
         </div>
-        {{ chart_panel(egauge, egauge_view, 'egauge', 'egauge-chart-viewport', 'Negative grid power = export.') }}
+        {{ chart_panel(egauge, egauge_view, 'egauge', 'egauge-chart-viewport',
+                       csv_download('egauge', 'eGauge'), 'Negative grid power = export.') }}
         <details id="egauge-diagnostics" class="panel diagnostics-list">
             <summary>All eGauge readings</summary>
             {% if egauge_details %}
@@ -194,7 +196,6 @@
                 <p class="muted">Waiting for eGauge readings.</p>
             {% endif %}
         </details>
-        {{ csv_download('egauge', 'eGauge') }}
     </section>
     <section class="panel chart carbon-chart">
         <div class="panel-heading"><h2>Estimated CO₂ avoided</h2><span class="muted">kg/h · {{ chart_periods.carbon.summary }} · ET</span></div>
