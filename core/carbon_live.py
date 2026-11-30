@@ -22,6 +22,7 @@ Usage (from the repo folder):
 
 import argparse
 import json
+from math import isfinite
 from pathlib import Path
 
 import numpy as np
@@ -83,6 +84,20 @@ def grid_kw_from_flow(flow_data: dict) -> tuple[float, float]:
 def co2_lb(kw: float, moer_lb_per_mwh: float, minutes: float = 1.0) -> float:
     """kW for some minutes × lb CO2/MWh → lb CO2."""
     return kw * minutes / 60.0 / 1000.0 * moer_lb_per_mwh
+
+
+def estimate_battery_avoided_lb(battery_w, grid_w, moer, minutes):
+    """Return net grid and grid-purchase CO₂ savings versus a farm without storage."""
+    if battery_w is None or not isfinite(battery_w):
+        return None, None
+    # Sol-Ark battery power is positive on discharge and grid power is positive on import.
+    # Approximate the change in net grid draw using the reported battery power.
+    net_avoided = co2_lb(battery_w / 1000, moer, minutes)
+    if grid_w is None or not isfinite(grid_w):
+        return net_avoided, None
+    grid_without_battery_w = grid_w + battery_w
+    purchases_avoided_w = max(0.0, grid_without_battery_w) - max(0.0, grid_w)
+    return net_avoided, co2_lb(purchases_avoided_w / 1000, moer, minutes)
 
 
 def estimate_fan_avoided_lb(room_f, outdoor_f, fan_kw, net_grid_kw, moer, minutes):

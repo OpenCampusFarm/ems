@@ -112,11 +112,11 @@ h3 { font-size: 1.08rem; }
 .intro p, .control-panel p { margin-top: 7px; }
 .badge { display: inline-block; border-radius: 5px; background: var(--badge-bg); color: var(--badge-ink); padding: 4px 8px; font-size: .875rem; font-weight: 650; white-space: nowrap; }
 .badge.running { color: var(--success-ink); background: var(--success-bg); }
+.badge.offline { color: var(--error-ink); background: var(--error-bg); }
 .badge.preview { color: var(--preview-ink); background: var(--preview-bg); }
-.status { display: grid; grid-template-columns: repeat(var(--status-columns, 4), minmax(0, 1fr)); gap: 8px 18px; padding: 13px 16px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); }
+.status { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px 18px; padding: 13px 16px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); }
 .status > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: .875rem; }
 .status strong { font-weight: 650; }
-.pi-status { --status-columns: 5; }
 .pi-status h2 { grid-column: 1 / -1; font-size: .875rem; }
 .pi-status > div { display: grid; align-content: start; gap: 3px; font-variant-numeric: tabular-nums; }
 .pi-status > div span { overflow-wrap: anywhere; }
@@ -147,6 +147,7 @@ h3 { font-size: 1.08rem; }
 .ev_avoided { --accent: var(--carbon); }
 .fan_avoided { --accent: var(--teal); }
 .coolbot_avoided { --accent: var(--pv); }
+.battery_net_avoided { --accent: var(--grid); }
 .chart, .control-panel { padding: 16px; min-width: 0; }
 .panel-heading, .chart-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px 14px; }
 .chart .muted { font-size: .875rem; }

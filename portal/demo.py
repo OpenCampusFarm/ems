@@ -44,7 +44,7 @@ def _sample(stamp):
 def sample_coolbot():
     now = time.time()
     hour = datetime.fromtimestamp(now, FARM_TIME).hour
-    return CoolBotReading(44 + 1.4 * math.sin(hour / 4), 45, now)
+    return CoolBotReading(44 + 1.4 * math.sin(hour / 4), 45, now, hw_online=True, status_ts=now, room_ts=now)
 
 
 def sample_outdoor():
@@ -53,6 +53,17 @@ def sample_outdoor():
 
 def sample_pi():
     return PiReading("3d 8h", "12%", "0.9 / 3.8 GiB · 24%", "44.3 °C", "18.6 GiB · 65% free")
+
+
+def _carbon_sample(now, offset):
+    battery_net = 0.04 * math.sin(offset / 2500)
+    return (
+        now - offset, 5,
+        0.015 * max(0, math.sin(offset / 7900)),
+        0.1 * max(0, math.sin(offset / 11000)),
+        0.008 * max(0, math.sin(offset / 6800)) if offset < 5 * DAY else None,
+        battery_net, max(0.0, battery_net),
+    )
 
 
 def write_samples(path):
@@ -74,10 +85,7 @@ def write_samples(path):
     record_samples((_sample(now - offset) for offset in chain(older, recent)),
                    path, legacy=None, now=now, egauge_snapshots=snapshots)
     record_equipment_carbon(
-        ((now - offset, 5, 0.015 * max(0, math.sin(offset / 7900)),
-          0.1 * max(0, math.sin(offset / 11000)),
-          0.008 * max(0, math.sin(offset / 6800)) if offset < 5 * DAY else None)
-         for offset in chain(older, recent)),
+        (_carbon_sample(now, offset) for offset in chain(older, recent)),
         path, legacy=None, now=now,
     )
     for offset in range(DAY, -1, -300):

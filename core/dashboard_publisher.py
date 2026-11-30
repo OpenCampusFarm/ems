@@ -5,7 +5,7 @@ Every POWER_PUBLISH_INTERVAL seconds it reads PV / grid / load power from the
 SolArk inverter API and POSTs it to the site's cf_data module
 (`/api/cf/power`), for the cf_power_flow diagram.
 
-By default it stores separate fan, EV charging, and CoolBot estimates for the Portal.
+By default it stores fan, EV charging, CoolBot, and battery estimates for the Portal.
 When Drupal is configured, it also runs the whole-farm model and POSTs its
 three carbon lines to `/api/cf/carbon` every CARBON_PUBLISH_MINUTES.
 
@@ -31,7 +31,10 @@ import requests
 from dotenv import load_dotenv
 from sqlalchemy.exc import SQLAlchemyError
 
-from carbon_live import STATE_FILE, CarbonTracker, co2_lb, estimate_coolbot_avoided_lb, estimate_fan_avoided_lb
+from carbon_live import (
+    STATE_FILE, CarbonTracker, co2_lb, estimate_battery_avoided_lb, estimate_coolbot_avoided_lb,
+    estimate_fan_avoided_lb,
+)
 from Loads.openevse import get_status as get_ev_status
 from ev_current_policy import excess_pv_watts
 from simulation_ems import INVERTER_PV_LOSS
@@ -262,10 +265,14 @@ class CarbonPublisher:
         except (OSError, SQLAlchemyError, ValueError) as exc:
             log.warning("[Carbon] Could not estimate CoolBot savings: %s", exc)
             coolbot_avoided = None
+        battery_net, battery_import = estimate_battery_avoided_lb(
+            sample["battery_w"], sample["solark_grid_w"], self.moer_lb_per_mwh, minutes,
+        )
         try:
             record_equipment_carbon((
                 (stamp, minutes, self._fan_avoided_lb(fan_reading, grid, minutes),
-                 estimate_ev_avoided_lb(sample, ev_status, self.moer_lb_per_mwh, minutes), coolbot_avoided),
+                 estimate_ev_avoided_lb(sample, ev_status, self.moer_lb_per_mwh, minutes),
+                 coolbot_avoided, battery_net, battery_import),
             ))
         except (OSError, SQLAlchemyError) as exc:
             log.warning("[Carbon] Could not save Portal telemetry: %s", exc)

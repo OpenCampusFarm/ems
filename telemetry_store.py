@@ -75,7 +75,9 @@ CREATE TABLE IF NOT EXISTS equipment_carbon_samples (
     minutes INTEGER NOT NULL CHECK (minutes > 0),
     fan_avoided_lb REAL,
     ev_avoided_lb REAL,
-    coolbot_avoided_lb REAL
+    coolbot_avoided_lb REAL,
+    battery_net_avoided_lb REAL,
+    battery_import_avoided_lb REAL
 ) WITHOUT ROWID
 """
 SAMPLE_FIELDS = ("ts", *NUMERIC_FIELDS, *TEXT_FIELDS)
@@ -155,8 +157,11 @@ def _begin_write(db, legacy, cutoff):
         )
     if version == 9:
         db.exec_driver_sql("ALTER TABLE equipment_carbon_samples ADD COLUMN coolbot_avoided_lb REAL")
-    if version < 10:
-        db.exec_driver_sql("PRAGMA user_version=10")
+    if 9 <= version < 11:
+        db.exec_driver_sql("ALTER TABLE equipment_carbon_samples ADD COLUMN battery_net_avoided_lb REAL")
+        db.exec_driver_sql("ALTER TABLE equipment_carbon_samples ADD COLUMN battery_import_avoided_lb REAL")
+    if version < 11:
+        db.exec_driver_sql("PRAGMA user_version=11")
 
 
 def record_samples(samples, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY, *, now=None, egauge_snapshots=()):
@@ -187,22 +192,23 @@ def read_egauge_snapshots(path):
 
 
 def _equipment_carbon_values(samples, cutoff):
-    for stamp, minutes, fan_lb, ev_lb, *coolbot in samples:
+    for stamp, minutes, fan_lb, ev_lb, *optional_estimates in samples:
         if numeric(stamp) and stamp >= cutoff:
-            coolbot_lb, = coolbot or (None,)
-            estimates = (fan_lb, ev_lb, coolbot_lb)
+            estimates = (fan_lb, ev_lb, *optional_estimates)
+            estimates += (None,) * (5 - len(estimates))
             yield (stamp, minutes, *(value if numeric(value) else None for value in estimates))
 
 
 def record_equipment_carbon(samples, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY, *, now=None):
-    """Save interval end, minutes, fan and EV savings, and optional CoolBot savings in pounds."""
+    """Save interval end, minutes, fan, EV, and optional CoolBot, battery net, and battery import savings in lb."""
     cutoff = (time.time() if now is None else now) - RETENTION_DAYS * DAY
     with sqlite_engine(path, timeout=SQLITE_TIMEOUT).begin() as db:
         _begin_write(db, legacy, cutoff)
         _execute_many(
             db,
             """INSERT OR REPLACE INTO equipment_carbon_samples
-               (ts, minutes, fan_avoided_lb, ev_avoided_lb, coolbot_avoided_lb) VALUES (?, ?, ?, ?, ?)""",
+               (ts, minutes, fan_avoided_lb, ev_avoided_lb, coolbot_avoided_lb,
+                battery_net_avoided_lb, battery_import_avoided_lb) VALUES (?, ?, ?, ?, ?, ?, ?)""",
             _equipment_carbon_values(samples, cutoff),
         )
         db.exec_driver_sql("DELETE FROM equipment_carbon_samples WHERE ts < ?", (cutoff,))
@@ -375,8 +381,13 @@ def _carbon_chart_fields(version):
         return "equipment_carbon_samples", {
             "fan": "fan_avoided_lb", "ev": "ev_avoided_lb",
             "coolbot": "coolbot_avoided_lb" if version >= 10 else "NULL",
+            "battery_net": "battery_net_avoided_lb" if version >= 11 else "NULL",
+            "battery_import": "battery_import_avoided_lb" if version >= 11 else "NULL",
         }
-    return "carbon_samples", {"fan": "fan_avoided_lb", "ev": "NULL", "coolbot": "NULL"}
+    return "carbon_samples", {
+        "fan": "fan_avoided_lb", "ev": "NULL", "coolbot": "NULL",
+        "battery_net": "NULL", "battery_import": "NULL",
+    }
 
 
 def read_equipment_carbon_start(path, end):

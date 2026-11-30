@@ -30,7 +30,8 @@ from core.ev_current_policy import EV_STAGED_AMPS
 from fan_runtime import read_auto_fan_status
 from outdoor_monitor import OutdoorMonitor
 from power_flow import (
-    CARBON_VIEW, DEFAULT_PERIOD, EGAUGE_VIEW, FARM_TIME, GAP, OVERVIEW_VIEW, PERIODS, SOLARK_VIEWS, ChartView,
+    CARBON_SUMMARY_SERIES, CARBON_VIEW, DEFAULT_PERIOD, EGAUGE_VIEW, FARM_TIME, GAP, OVERVIEW_VIEW, PERIODS,
+    SOLARK_VIEWS, ChartView,
     build_chart, chart_buckets, max_history_period,
 )
 from system_state import (
@@ -67,11 +68,12 @@ def diagnostics_view(metric):
 
 
 def chart_csv(rows, period, view):
-    columns = [(key, f"{label} ({view.unit})" if view.unit else label) for key, label in view.series.items()]
+    series = CARBON_SUMMARY_SERIES if view is CARBON_VIEW else view.series
+    columns = [(key, f"{label} ({view.unit})" if view.unit else label) for key, label in series.items()]
     if "reading" in view.series:
         columns[0] = ("reading", f"Sol-Ark reading: {columns[0][1]}")
     if view is CARBON_VIEW:
-        columns.extend((f"{key}_lb", f"{label} (lb)") for key, label in view.series.items())
+        columns.extend((f"{key}_lb", f"{label} (lb)") for key, label in series.items())
 
     def timestamp(value):
         return datetime.fromtimestamp(value, FARM_TIME).isoformat(timespec="seconds")
@@ -440,7 +442,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             log.exception("[Portal] Could not read carbon estimates")
             carbon_rows = []
         carbon_totals = {}
-        for key in CARBON_VIEW.series:
+        for key in CARBON_SUMMARY_SERIES:
             field = f"{key}_lb"
             values = [row[field] for row in carbon_rows if numeric(row[field])]
             carbon_totals[key] = sum(values) if values else None
@@ -471,11 +473,18 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                     log.exception("[Portal] Could not read historical Sol-Ark diagnostics")
         status = json.loads(latest.get("solark_status") or "{}")
         coolbot = read_coolbot() if read_coolbot else None
+        coolbot_room_read = (
+            datetime.fromtimestamp(coolbot.room_ts, FARM_TIME)
+            if coolbot and coolbot.room_ts is not None else None
+        )
         coolbot_last_read = (
             datetime.fromtimestamp(coolbot.ts, FARM_TIME).strftime("%b %d, %H:%M")
-            if coolbot and now - coolbot.ts > STALE_SECONDS
+            if coolbot and coolbot.ts is not None and now - coolbot.ts > STALE_SECONDS
             else None
         )
+        coolbot_online = None
+        if coolbot and coolbot.status_ts is not None and now - coolbot.status_ts <= STALE_SECONDS:
+            coolbot_online = coolbot.hw_online
         range_params = {f"{chart}_range": key for chart, key in ranges.items()}
         query = {**range_params, "view": selected_view, "metric": chosen}
 
@@ -493,7 +502,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             egauge=build_chart(meter_rows["egauge"], now, chart_periods["egauge"], EGAUGE_VIEW),
             egauge_view=EGAUGE_VIEW, egauge_details=egauge_details,
             carbon=build_chart(carbon_rows, now, chart_periods["carbon"], CARBON_VIEW), carbon_view=CARBON_VIEW,
-            carbon_totals=carbon_totals,
+            carbon_totals=carbon_totals, carbon_summary_series=CARBON_SUMMARY_SERIES,
             selected_view=selected_view, selected_metric=chosen, diagnostics=diagnostics,
             solark_power_series=SOLARK_VIEWS["power"].series,
             fields=fields, measurable=measurable, solark_status=status,
@@ -504,7 +513,8 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             last_sample=datetime.fromtimestamp(latest["ts"], FARM_TIME).strftime("%b %d, %H:%M")
             if latest else None,
             stale=bool(latest and now - latest["ts"] > GAP),
-            coolbot=coolbot, coolbot_last_read=coolbot_last_read,
+            coolbot=coolbot, coolbot_last_read=coolbot_last_read, coolbot_online=coolbot_online,
+            coolbot_room_read=coolbot_room_read,
             outdoor=read_outdoor() if read_outdoor else None,
             pi=read_pi(),
             ems_service="Preview" if demo else service_status("ems"),

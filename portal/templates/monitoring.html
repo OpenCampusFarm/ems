@@ -59,6 +59,16 @@
     <div class="status">
         <div><strong>EMS service</strong><span class="badge {{ 'running' if ems_service == 'Running' }}">{{ ems_service }}</span></div>
         <div><strong>Fan service</strong><span class="badge {{ 'running' if fan_service == 'Running' }}">{{ fan_service }}</span></div>
+        <div>
+            <strong>CoolBot</strong>
+            {% if coolbot_online is sameas true %}
+            <span class="badge running">Online</span>
+            {% elif coolbot_online is sameas false %}
+            <span class="badge offline">Offline</span>
+            {% else %}
+            <span class="badge">Unavailable</span>
+            {% endif %}
+        </div>
         <div><strong>Telemetry</strong><span>{{ last_sample ~ ' ET' if last_sample else 'Waiting for data' }}{% if stale %} · Stale{% endif %}</span></div>
         <div>
             <strong>Outdoor temperature</strong>
@@ -106,15 +116,22 @@
                 ('room', 'Cool room temperature', 'room_f', '%.1f'),
                 ('setpoint', 'CoolBot setpoint', 'setpoint_f', '%g')
             ) %}
+            {% set value = coolbot[field] if coolbot else none %}
             <div class="panel metric {{ key }}">
                 <span>{{ label }}</span>
-                {% if coolbot_last_read %}
-                <span class="metric-detail">Last read {{ coolbot_last_read }} ET</span>
-                {% elif not coolbot %}
+                {% if not numeric(value) %}
                 <span class="metric-detail">Waiting for CoolBot</span>
+                {% elif key == 'room' %}
+                    {% if coolbot_room_read %}
+                    <span class="metric-detail">Last read <time datetime="{{ coolbot_room_read.isoformat() }}">{{ coolbot_room_read.strftime('%b %d, %H:%M:%S %Z') }}</time></span>
+                    {% else %}
+                    <span class="metric-detail">Cached · time unknown</span>
+                    {% endif %}
+                {% elif coolbot_last_read %}
+                <span class="metric-detail">Last read {{ coolbot_last_read }} ET</span>
                 {% endif %}
                 <div class="metric-reading">
-                    <strong>{{ pattern | format(coolbot[field]) if coolbot and numeric(coolbot[field]) else '—' }}</strong>
+                    <strong>{{ pattern | format(value) if numeric(value) else '—' }}</strong>
                     <small>°F</small>
                 </div>
             </div>
@@ -226,7 +243,7 @@
         <div class="empty"><strong>No CO₂ savings estimate for this time range</strong></div>
         {% endif %}
         <dl class="panel-heading carbon-caption carbon-totals">
-            {% for key, label in carbon_view.series.items() %}
+            {% for key, label in carbon_summary_series.items() %}
             {% set total = carbon_totals[key] %}
             <div><dt class="muted">{{ label }} · selected range</dt>
                 <dd>{% if total is none %}No recorded estimate{% else %}<strong>{{ '{:,.2f}'.format(total) }} lb CO₂</strong>{% endif %}</dd></div>
@@ -235,6 +252,8 @@
         <p class="carbon-caption muted"><strong>Ventilation fans</strong> compares four fans in Auto with the AC providing the same cooling.</p>
         <p class="carbon-caption muted"><strong>EV charging</strong> compares the estimated solar share of measured charging with the same energy drawn from the grid.</p>
         <p class="carbon-caption muted"><strong>CoolBot automation</strong> estimates the effect of the reported setpoint versus a fixed 38°F, using outdoor temperature and grid carbon while ventilation is off.</p>
+        <p class="carbon-caption muted"><strong>Stationary battery (net)</strong> compares the farm with and without storage. It uses reported Sol-Ark battery power and assumes solar used to charge the battery could have been exported.</p>
+        <p class="carbon-caption muted"><strong>Purchases only</strong> counts the change in electricity bought from the grid.</p>
         <p class="carbon-caption muted">Positive values mean lower emissions, zero means no change, and negative values mean higher emissions.</p>
         <p class="carbon-caption muted"><strong>One-hour examples</strong> use a WattTime rate of 1,400 lb CO₂/MWh.</p>
         <p class="carbon-caption muted"><strong>Auto ventilation</strong> saves about <strong>0.35 lb CO₂</strong> in one hour versus AC providing the same cooling, when the farm is buying grid power and the outdoor air is 8°F cooler than the room.</p>
