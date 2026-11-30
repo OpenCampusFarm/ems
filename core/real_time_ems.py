@@ -5,6 +5,12 @@ Decision logic (every POLL_INTERVAL seconds):
   1. Read SolArk inverter: PV watts, grid watts
   2. Read WattTime grid MOER (lbs CO2/MWh)
   3. "Clean" if PV is producing (>= PV_MIN_WATTS) OR grid MOER < CO2_CLEAN_THRESHOLD
+  4. If clean  → CoolBot setpoint = SETPOINT_COOLTH
+     If dirty  → CoolBot setpoint = SETPOINT_ECON
+  5. EV charging (EV_MODE) only uses excess PV, never grid or night charging, on any day.
+     The truck needs little energy and stops by itself when full.
+       binary: charge at EV_CHARGE_AMPS while excess PV covers it, otherwise block
+       staged: charge at the highest of EV_STAGED_AMPS that excess PV covers, otherwise block
   4. In CoolBot Auto, apply the matching target from system.db (defaults 45°F/50°F)
   5. Use the charging policy selected in system.db to set the EV current
      that estimated surplus solar can cover.
