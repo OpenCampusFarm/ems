@@ -1,11 +1,13 @@
 import asyncio
 import csv
-from datetime import date, timedelta
 import enum
 import logging
 import signal
 import sys
+from datetime import date, timedelta
 from pathlib import Path
+
+import requests
 
 try:
     import RPi.GPIO as GPIO
@@ -23,7 +25,7 @@ from coolbot import CoolBotClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fan_runtime import record_fan_status
-from outdoor_temperature import get_outdoor_temp_api, read_outdoor_temp
+from outdoor_temperature import FARM_LAT, FARM_LON, get_outdoor_temp_api, read_outdoor_temp
 from system_state import read_state
 
 load_dotenv(Path(__file__).parent / ".env")
@@ -50,10 +52,10 @@ ROOM_HYSTERESIS_F = 0.5
 START_OUTDOOR_DIFFERENCE_F = 3.0
 STOP_OUTDOOR_DIFFERENCE_F = 1.0
 
-def save_historical_outdoor_temps_csv( 
-    
+
+def save_historical_outdoor_temps_csv(
     output_file: str | Path = "outdoor_temperatures.csv",
-    end_date = None,
+    end_date: date | None = None,
     days: int = 30,
 ) -> Path | None:
     """
@@ -127,6 +129,8 @@ def save_historical_outdoor_temps_csv(
     ) as e:
         log.error("[Sensor] Failed to save historical temperatures: %s", e)
         return None
+
+
 def get_outdoor_temp() -> float | None:
     temp_f = read_outdoor_temp()
     return temp_f if temp_f is not None else get_outdoor_temp_api()
@@ -254,8 +258,10 @@ def main():
 
 
 if __name__ == "__main__":
-   #main()
-   save_historical_outdoor_temps_csv()
-   
-
-    
+    if not sys.argv[1:]:
+        main()
+    elif sys.argv[1:] == ["--export-outdoor-temperatures"]:
+        if save_historical_outdoor_temps_csv() is None:
+            sys.exit(1)
+    else:
+        sys.exit("Usage: python main.py [--export-outdoor-temperatures]")
