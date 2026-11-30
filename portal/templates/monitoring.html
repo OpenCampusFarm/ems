@@ -1,0 +1,263 @@
+{% from 'reading_chart.html' import plot %}
+{% macro meter_card(key, label, value, unit, source=None) %}
+<div class="panel metric {{ key }}">
+    <span>{{ label }}</span>
+    {% if numeric(value) and source %}
+    <span class="metric-detail">{{ source }}</span>
+    {% endif %}
+    <div class="metric-reading">
+        {% if not numeric(value) %}
+        <strong>—</strong>
+        {% elif unit == 'kW' %}
+        <strong>{{ '%.3f' | format(value / 1000) }}</strong>
+        {% elif unit == 'W' %}
+        <strong>{{ '{:,.0f}'.format(value) }}</strong>
+        {% else %}
+        <strong>{{ '%.1f' | format(value) }}</strong>
+        {% endif %}
+        <small>{{ unit }}</small>
+    </div>
+</div>
+{% endmacro %}
+{% macro csv_download(chart, label, view=none, metric=none) %}
+<a class="csv-download" href="{{ url_for('download_csv', chart=chart, range=ranges[chart], view=view, metric=metric) }}"
+   aria-label="Download CSV for {{ label }}" download>Download CSV</a>
+{% endmacro %}
+{% macro range_picker(chart, label) %}
+<nav class="periods" aria-label="{{ label }} time range">
+    {% for key, option in periods.items() %}
+    <a href="{{ range_url('index', chart, key) }}" hx-get="{{ range_url('monitoring', chart, key) }}"
+       hx-target="#monitoring" hx-swap="outerHTML" hx-sync="#monitoring:replace"
+       hx-replace-url="{{ range_url('index', chart, key) }}"
+       {% if key == ranges[chart] %}aria-current="true"{% endif %}>{{ option.label }}</a>
+    {% endfor %}
+</nav>
+{% endmacro %}
+{% macro chart_panel(chart, view, chart_key, viewport_id, download, note=None) %}
+<div class="panel chart">
+    <div class="panel-heading">
+        <h3>{{ view.label }}</h3><span class="muted">{% if view.unit %}{{ view.unit }} · {% endif %}{{ chart_periods[chart_key].summary }} · ET</span>
+    </div>
+    {{ range_picker(chart_key, {'overview': 'Power flow', 'solark': 'Sol-Ark', 'egauge': 'eGauge'}[chart_key]) }}
+    {% if caller is defined %}{{ caller() }}{% endif %}
+    {% if chart.available %}
+    {{ plot(chart, view, viewport_id) }}
+    <div class="chart-footer">
+        <ul class="legend">
+            {% for key, label in view.series.items() if chart.paths[key] %}<li class="{{ key }}">{{ label }}</li>{% endfor %}
+        </ul>
+        {% if note %}<span class="muted">{{ note }}</span>{% endif %}
+    </div>
+    {% else %}
+    <div class="empty"><strong>No readings in this time range</strong></div>
+    {% endif %}
+    {{ download }}
+</div>
+{% endmacro %}
+<div id="monitoring" hx-get="{{ chart_url('monitoring') }}"
+     hx-trigger="every 15s, refresh-monitoring" hx-swap="outerHTML" hx-sync="this:drop">
+    <div class="status">
+        <div><strong>EMS service</strong><span class="badge {{ 'running' if ems_service == 'Running' }}">{{ ems_service }}</span></div>
+        <div><strong>Fan service</strong><span class="badge {{ 'running' if fan_service == 'Running' }}">{{ fan_service }}</span></div>
+        <div>
+            <strong>CoolBot</strong>
+            {% if coolbot_online is sameas true %}
+            <span class="badge running">Online</span>
+            {% elif coolbot_online is sameas false %}
+            <span class="badge offline">Offline</span>
+            {% else %}
+            <span class="badge">Unavailable</span>
+            {% endif %}
+        </div>
+        <div><strong>Telemetry</strong><span>{{ last_sample ~ ' ET' if last_sample else 'Waiting for data' }}{% if stale %} · Stale{% endif %}</span></div>
+        <div>
+            <strong>Outdoor temperature</strong>
+            <span>{% if outdoor %}{{ '%.1f' | format(outdoor.temp_f) }} °F{% else %}Unavailable{% endif %}</span>
+            {% if outdoor and outdoor.estimated %}<span class="muted">Open-Meteo estimate</span>{% endif %}
+        </div>
+    </div>
+    <section class="status pi-status" aria-labelledby="pi-status-title">
+        <h2 id="pi-status-title">Raspberry Pi</h2>
+        {% for label, value in (
+            ('Uptime', pi.uptime),
+            ('CPU usage', pi.cpu),
+            ('RAM used', pi.ram),
+            ('CPU temperature', pi.temperature),
+            ('Disk usage', pi.disk)
+        ) %}
+        <div>
+            <strong>{{ label }}</strong>
+            <span{% if value is none %} class="muted"{% endif %}>{{ value if value is not none else 'Unavailable' }}</span>
+        </div>
+        {% endfor %}
+    </section>
+    {% if unavailable %}<p class="notice error" role="status">Telemetry is temporarily unavailable.</p>{% endif %}
+    {% if stale %}<p class="notice">Showing the last recorded measurements. The EMS has not published a sample in over 12 minutes.</p>{% endif %}
+    <section class="monitoring-group" aria-labelledby="overview-heading">
+        <h2 id="overview-heading">Farm overview</h2>
+        <div class="metrics">
+            {{ meter_card('ev_current_a', 'OpenEVSE charge current',
+                          latest.get('ev_current_a') if latest.get('ev_current_a_source') in [none, 'OpenEVSE'] else none, 'A') }}
+            <div class="panel metric watttime">
+                <span>WattTime MOER</span>
+                {% if numeric(latest.get('moer')) %}
+                <span class="metric-detail">{{ last_sample }} ET{% if stale %} · Stale{% endif %}</span>
+                {% else %}
+                <span class="metric-detail">No WattTime reading</span>
+                {% endif %}
+                <div class="metric-reading">
+                    <strong>{{ '{:,.0f}'.format(latest.moer) if numeric(latest.get('moer')) else '—' }}</strong>
+                    <small>lb&nbsp;CO₂<wbr>/MWh</small>
+                </div>
+            </div>
+            {{ meter_card('pv', overview_view.series.pv, latest.get('pv'), 'kW', 'Sol-Ark') }}
+            {{ meter_card('solark_grid_w', overview_view.series.solark_grid_w, latest.get('solark_grid_w'), 'kW', 'Sol-Ark') }}
+            {% for key, label, field, pattern in (
+                ('room', 'Cool room temperature', 'room_f', '%.1f'),
+                ('setpoint', 'CoolBot setpoint', 'setpoint_f', '%g')
+            ) %}
+            {% set value = coolbot[field] if coolbot else none %}
+            <div class="panel metric {{ key }}">
+                <span>{{ label }}</span>
+                {% if not numeric(value) %}
+                <span class="metric-detail">Waiting for CoolBot</span>
+                {% elif key == 'room' %}
+                    {% if coolbot_room_read %}
+                    <span class="metric-detail">Last read <time datetime="{{ coolbot_room_read.isoformat() }}">{{ coolbot_room_read.strftime('%b %d, %H:%M:%S %Z') }}</time></span>
+                    {% else %}
+                    <span class="metric-detail">Cached · time unknown</span>
+                    {% endif %}
+                {% elif coolbot_last_read %}
+                <span class="metric-detail">Last read {{ coolbot_last_read }} ET</span>
+                {% endif %}
+                <div class="metric-reading">
+                    <strong>{{ pattern | format(value) if numeric(value) else '—' }}</strong>
+                    <small>°F</small>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        {{ chart_panel(overview, overview_view, 'overview', 'power-chart-viewport',
+                       csv_download('overview', 'Farm overview'), 'Negative Sol-Ark grid power = export.') }}
+    </section>
+    <section class="monitoring-group" aria-labelledby="solark-heading">
+        <h2 id="solark-heading">Sol-Ark</h2>
+        <div class="metrics solark-metrics">
+            {% for key, label in solark_power_series.items() %}
+            {% set configured = {'solark_generator_w': 'Generator configured', 'solark_micro_w': 'Microinverter configured'}.get(key) %}
+            {{ meter_card(key, label, latest.get(key), 'kW',
+                          'Not configured' if configured and solark_status.get(configured) is false else none) }}
+            {% endfor %}
+            {{ meter_card('battery_soc', 'Stationary battery charge', latest.get('battery_soc'), '%') }}
+        </div>
+        {% call chart_panel(solark, solark_view, 'solark', 'solark-chart-viewport',
+                           csv_download('solark', 'Sol-Ark', selected_view, selected_metric if selected_view == 'diagnostics' else none),
+                           'Negative grid power = export. Negative battery power = charging.' if selected_view == 'power' else none) %}
+            <nav class="periods" aria-label="Sol-Ark chart reading">
+                {% for key, label in [('power', 'Power'), ('charge', 'Battery charge'), ('diagnostics', 'Diagnostics')] %}
+                <a id="solark-view-{{ key }}" href="{{ chart_url('index', view=key) }}"
+                   hx-get="{{ chart_url('monitoring', view=key) }}" hx-target="#monitoring"
+                   hx-swap="outerHTML" hx-sync="#monitoring:replace" hx-replace-url="{{ chart_url('index', view=key) }}"
+                   {% if key == selected_view %}aria-current="true"{% endif %}>{{ label }}</a>
+                {% endfor %}
+            </nav>
+            {% if selected_view == 'diagnostics' and measurable %}
+            <form class="diagnostic-picker" method="get" action="{{ url_for('index') }}"
+                  hx-get="{{ url_for('monitoring') }}" hx-target="#monitoring" hx-swap="outerHTML" hx-sync="#monitoring:replace">
+                {% for name, value in range_params.items() %}
+                <input type="hidden" name="{{ name }}" value="{{ value }}">
+                {% endfor %}
+                <input type="hidden" name="view" value="diagnostics">
+                <input type="hidden" name="metric_form" value="1">
+                <label for="diagnostic-metric">Inverter reading</label>
+                <select id="diagnostic-metric" name="metric">
+                    {% for key in measurable %}
+                    {% set label, unit, register = fields[key] %}
+                    <option value="{{ key }}"{% if key == selected_metric %} selected{% endif %}>{{ label }} ({{ unit }}) · {{ register }}</option>
+                    {% endfor %}
+                </select>
+                <button class="primary" type="submit">Plot</button>
+            </form>
+            {% endif %}
+        {% endcall %}
+        <details id="solark-diagnostics" class="panel diagnostics-list">
+            <summary>All inverter readings{% if diagnostics_time %} <span class="muted">· {{ diagnostics_time }} ET</span>{% endif %}</summary>
+            {% if diagnostics or solark_status %}
+            <table>
+                <thead><tr><th scope="col">Reading</th><th scope="col">Value</th><th scope="col">Unit</th></tr></thead>
+                <tbody>
+                    {% for key, value in diagnostics.items() %}
+                    {% set label, unit, register = fields[key] %}
+                    <tr><th scope="row">{{ label }} <small class="muted">· {{ register }}</small></th><td>{{ value if value is not none else '—' }}</td><td>{{ unit }}</td></tr>
+                    {% endfor %}
+                    {% for label, active in solark_status.items() %}
+                    <tr><th scope="row">{{ label }}</th><td>{{ 'Yes' if active else 'No' }}</td><td></td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% else %}
+            <p class="muted">Waiting for Sol-Ark diagnostics.</p>
+            {% endif %}
+        </details>
+    </section>
+    <section class="monitoring-group" aria-labelledby="egauge-heading">
+        <h2 id="egauge-heading">eGauge</h2>
+        <div class="metrics egauge-metrics">
+            {% for key, label in egauge_view.series.items() if key != 'egauge_grid_w' %}
+            {{ meter_card(key, label, latest.get(key), 'W') }}
+            {% endfor %}
+        </div>
+        {{ chart_panel(egauge, egauge_view, 'egauge', 'egauge-chart-viewport',
+                       csv_download('egauge', 'eGauge'), 'Negative grid power = export.') }}
+        <details id="egauge-diagnostics" class="panel diagnostics-list">
+            <summary>All eGauge readings</summary>
+            {% if egauge_details %}
+                {% for key, label in [('registers', 'Meter registers'), ('channels', 'Live channels')] if key in egauge_details %}
+                {% set stamp, readings, age_warning = egauge_details[key] %}
+                <table>
+                    <caption>{{ label }} <span class="muted">· {{ stamp }} ET{% if age_warning %} · Stale{% endif %}</span></caption>
+                    <thead><tr><th scope="col">Reading</th><th scope="col">Value</th><th scope="col">Unit</th></tr></thead>
+                    <tbody>
+                        {% for reading in readings %}
+                        <tr><th scope="row">{{ reading.name }}</th><td>{{ '{:,.3f}'.format(reading.value).rstrip('0').rstrip('.') if numeric(reading.value) else '—' }}</td><td>{{ reading.unit }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% endfor %}
+            {% else %}
+                <p class="muted">Waiting for eGauge readings.</p>
+            {% endif %}
+        </details>
+    </section>
+    <section class="panel chart carbon-chart">
+        <div class="panel-heading"><h2>Estimated CO₂ avoided</h2><span class="muted">{{ carbon_view.unit }} · {{ chart_periods.carbon.summary }} · ET</span></div>
+        {{ range_picker('carbon', 'Estimated CO₂ avoided') }}
+        {% if carbon.available %}
+        {{ plot(carbon, carbon_view, 'carbon-chart-viewport') }}
+        <div class="chart-footer">
+            <ul class="legend">
+                {% for key, label in carbon_view.series.items() if carbon.paths[key] %}<li class="{{ key }}">{{ label }}</li>{% endfor %}
+            </ul>
+        </div>
+        {% else %}
+        <div class="empty"><strong>No CO₂ savings estimate for this time range</strong></div>
+        {% endif %}
+        <dl class="panel-heading carbon-caption carbon-totals">
+            {% for key, label in carbon_view.series.items() %}
+            {% set total = carbon_totals[key] %}
+            <div><dt class="muted">{{ label }} · selected range</dt>
+                <dd>{% if total is none %}No recorded estimate{% else %}<strong>{{ '{:,.2f}'.format(total) }} lb CO₂</strong>{% endif %}</dd></div>
+            {% endfor %}
+        </dl>
+        <p class="carbon-caption muted"><strong>Ventilation fans</strong> compares four fans in Auto with the AC providing the same cooling.</p>
+        <p class="carbon-caption muted"><strong>EV charging</strong> compares the estimated solar share of measured charging with the same energy drawn from the grid.</p>
+        <p class="carbon-caption muted"><strong>CoolBot automation</strong> estimates the effect of the reported setpoint versus a fixed 38°F, using outdoor temperature and grid carbon while ventilation is off.</p>
+        <p class="carbon-caption muted"><strong>Stationary battery</strong> estimates emissions avoided by buying less grid power while the battery discharges between local sunset and sunrise. Chart averages use the recorded nighttime discharge intervals.</p>
+        <p class="carbon-caption muted">Positive values mean lower emissions, zero means no change, and negative values mean higher emissions.</p>
+        <p class="carbon-caption muted"><strong>One-hour examples</strong> use a WattTime rate of 1,400 lb CO₂/MWh.</p>
+        <p class="carbon-caption muted"><strong>Auto ventilation</strong> saves about <strong>0.35 lb CO₂</strong> in one hour versus AC providing the same cooling, when the farm is buying grid power and the outdoor air is 8°F cooler than the room.</p>
+        <p class="carbon-caption muted"><strong>Staged charging</strong> at 6 A (1.44 kW) on surplus solar saves about <strong>2.02 lb CO₂</strong> in one hour compared with drawing the same energy from the grid.</p>
+        <p class="carbon-caption muted"><strong>CoolBot at 50°F</strong> saves about <strong>0.25 lb CO₂</strong> in one hour versus a fixed 38°F, when it is 65°F outside, the farm is buying grid power, and ventilation is off.</p>
+        {{ csv_download('carbon', 'Estimated CO₂ avoided') }}
+    </section>
+</div>

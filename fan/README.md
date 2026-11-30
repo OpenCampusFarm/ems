@@ -10,16 +10,13 @@ Controls a ventilation fan on a Raspberry Pi based on outdoor temperature and Co
 
 ## Fan logic
 
-Every 30 seconds:
+Auto checks temperatures every 30 seconds. The fan can cool the room before CoolBot calls for cooling at its own setpoint.
 
-1. Connect to the CoolBot and read its state
-2. If CoolBot is **offline or off** → fan OFF
-3. If CoolBot is **on**, read outdoor temp (`outdoor`) and compare with room temp (`room`) and CoolBot setpoint (`setpoint`):
-   - Fan turns **ON** when: `outdoor + 2 < setpoint` AND `room > setpoint + 2`
-   - Fan turns **OFF** when: `outdoor >= setpoint` OR `room <= setpoint`
-   - Otherwise fan state is **unchanged** (hysteresis deadband prevents rapid on/off cycling)
+- **On** when the room reaches 1°F below the active CoolBot setpoint and outdoor air is at least 3°F cooler than the room. When the Portal has CoolBot in Auto and CoolBot uses the Otherwise setpoint, the Clean energy target can start the fan sooner.
+- **Off** when the room cools to 0.5°F below the start temperature, the outdoor air is at most 1°F cooler than the room, or CoolBot is off, offline, or missing data.
+- **Hold** the current fan state between thresholds.
 
-The 2°F hysteresis (`HYSTERESIS` in `main.py`) ensures the fan doesn't oscillate when temperatures are close to the setpoint.
+With a 45°F Clean energy target, the fan can start at 45°F and stop at 44.5°F when CoolBot is set to 50°F. When CoolBot is set to 45°F, those thresholds are 44°F and 43.5°F.
 
 ## Raspberry Pi Access
 
@@ -54,12 +51,10 @@ The service runs supervisord as root so the fan program can access GPIO. Core an
 
 ## Fan mode override
 
-`FAN_MODE` in `main.py` controls override behavior:
+The fan reads the shared `../system.db` at startup and defaults to Auto if the file is absent. Use the [operator portal](../portal/README.md) to change its mode and restart the fan process through supervisord.
 
 | Value | Behavior |
 |-------|----------|
-| `FanMode.AUTO` | Normal EMS-controlled operation (default) |
-| `FanMode.FORCE_ON` | Fan always ON regardless of conditions |
-| `FanMode.FORCE_OFF` | Fan always OFF regardless of conditions |
-
-In all modes, outdoor temperature and room temperature are still read each cycle and printed in the log.
+| Auto | Apply the CoolBot and outdoor-temperature rules |
+| On | Turn on the relay without waiting for network readings |
+| Off | Turn off the relay without waiting for network readings |

@@ -11,6 +11,9 @@ Decision logic (every POLL_INTERVAL seconds):
      The truck needs little energy and stops by itself when full.
        binary: charge at EV_CHARGE_AMPS while excess PV covers it, otherwise block
        staged: charge at the highest of EV_STAGED_AMPS that excess PV covers, otherwise block
+  4. In CoolBot Auto, apply the matching target from system.db (defaults 45°F/50°F)
+  5. Use the charging policy selected in system.db to set the EV current
+     that estimated surplus solar can cover.
   EV charging is controlled on the OpenEVSE charger via an EVSE claim (soft control),
   so the charger's LCD manual override still wins.
 """
@@ -18,19 +21,28 @@ Decision logic (every POLL_INTERVAL seconds):
 import logging
 import os
 import signal
+import sys
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import requests
 from dotenv import load_dotenv
+from sqlalchemy.exc import SQLAlchemyError
 
-from Loads.coolbot import change_setpoint, get_room_temp
+from dashboard_telemetry import publish
+from system_state import coolbot_control_lock, ev_control_lock, read_state
+from telemetry_store import numeric, record_solark_workdata
+
+from Loads.coolbot import change_setpoint, get_coolbot_temp, get_room_temp
 from Loads.openevse import get_status as get_ev_status
 from Loads.openevse import release_claim, set_charging
 from egauge_client import EGaugeClient
-from solArk_inverter import get_inverter_data
+from ev_current_policy import choose_ev_amps, excess_pv_watts
+from solArk_inverter import fetch_plant_data, fetch_workdata
 
 load_dotenv(Path(__file__).parent / ".env")
 
@@ -54,20 +66,6 @@ PV_MIN_WATTS = 500.0
 _wt_token: str | None = None
 _wt_token_ts: float = 0.0
 _WT_TOKEN_TTL = 25 * 60
-
-# ── CoolBot setpoints ─────────────────────────────────────────────────────────
-SETPOINT_COOLTH = 45  # °F — low setpoint (clean energy)
-SETPOINT_ECON = 50  # °F — high setpoint (dirty energy)
-SETPOINT_DEFAULT = 48  # °F — neutral fallback
-
-# ── EV charging ───────────────────────────────────────────────────────────────
-EV_MODE = (os.getenv("EV_MODE") or "binary").lower()  # "binary" or "staged"
-if EV_MODE not in ("binary", "staged"):
-    raise ValueError(f"EV_MODE must be binary or staged, not {EV_MODE!r}")
-
-EV_CHARGER_VOLTS = 240
-EV_CHARGE_AMPS = 12  # A, binary — chosen in core/binary_charge_speed.py
-EV_STAGED_AMPS = (6, 20, 34, 48)  # A, staged — simulation.py charger "openevse-5-6a"
 
 # ── Polling ───────────────────────────────────────────────────────────────────
 POLL_INTERVAL = 300  # seconds
@@ -151,15 +149,7 @@ def get_grid_moer() -> float | None:
 
 
 def get_power_data() -> dict | None:
-    raw = _retry(get_inverter_data, retries=3, label="SolArk")
-    if not raw:
-        return None
-    return {
-        "pv": float(raw.get("Solar W", 0)),
-        "grid": float(raw.get("Grid W", 0)),
-        "load": float(raw.get("Consumed W", 0)),
-        "soc": float(raw.get("soc", 0)),
-    }
+    return fetch_plant_data(preserve_missing=True)
 
 
 # ── eGauge meter (measurement only) ───────────────────────────────────────────
@@ -171,56 +161,41 @@ def get_egauge_data() -> dict | None:
     global _egauge
     if _egauge is None:
         _egauge = EGaugeClient()
-    raw = _egauge.get_all_values()
-    # Grid: negative = exporting. CT polarity makes the load readings negative,
-    # so report them as positive consumption.
-    return {
-        "grid": float(raw["grid_power"]),
-        "cooler": abs(float(raw["cooler_power"])),
-        "ev": abs(float(raw["evcharger_power"])),
-    }
+    registers = _retry(_egauge.get_all_values, retries=2, label="eGauge registers")
+    channels = _retry(_egauge.get_channel_values, retries=1, label="eGauge channels")
+    return {**(registers or {}), **(channels or {})} or None
 
 
 # ── EMS decision ─────────────────────────────────────────────────────────────
 
-_current_setpoint: int = SETPOINT_DEFAULT
+def apply_coolbot_target(energy_clean: bool, reported_setpoint: float | None) -> None:
+    try:
+        with coolbot_control_lock():
+            state = read_state()
+            if _stop.is_set() or state["coolbot"] == "off":
+                return
+            target = state["coolbot_clean_f"] if energy_clean else state["coolbot_other_f"]
+            # Retry each cycle until CoolBot reports the requested target.
+            if target != reported_setpoint:
+                change_setpoint(target)
+    except (OSError, ValueError, SQLAlchemyError):
+        log.exception("[CoolBot] Unable to apply target settings")
 
 
-def excess_pv_watts(pv_w: float, load_w: float, ev_w: float) -> float:
-    """PV left after site loads. The Sol-Ark load includes the EV, so take the EV back out
-    or charging would count against itself and switch the charger off."""
-    site_load_w = max(load_w - ev_w, 0.0)
-    return pv_w - site_load_w
-
-
-def choose_ev_amps(excess_w: float) -> int:
-    """Charging current for this cycle, 0 to block. A level is only used if excess PV
-    covers its full power (amps × volts), so the truck never needs the grid."""
-    levels = (EV_CHARGE_AMPS,) if EV_MODE == "binary" else EV_STAGED_AMPS
-    covered = [amps for amps in levels if amps * EV_CHARGER_VOLTS <= excess_w]
-    return max(covered, default=0)
-
-
-def run_ems_cycle() -> None:
-    global _current_setpoint
-
-    power = get_power_data()
-    if power is None:
-        log.warning("[EMS] Inverter data unavailable — skipping cycle")
-        return
+def run_ems_cycle(policy: str) -> None:
+    power = get_power_data() or {}
 
     moer = get_grid_moer()
     room_temp = _retry(get_room_temp, retries=2, label="CoolBot room temp")
-    # Local-network device: no retries, the next cycle tries again.
-    ev_data = get_ev_status()
-    egauge = _retry(get_egauge_data, retries=2, label="eGauge")
+    ev_data = _retry(get_ev_status, retries=2, label="OpenEVSE status")
+    egauge = _retry(get_egauge_data, retries=1, label="eGauge")
 
-    pv_w = power["pv"]
-    grid_w = power["grid"]
-    load_w = power["load"]
+    pv_w = power.get("pv")
+    grid_w = power.get("grid")
+    load_w = power.get("load")
 
     log.info(
-        "[EMS] %s | PV=%.0fW  Grid=%.0fW  Load=%.0fW  MOER=%s  Room=%s",
+        "[EMS] %s | PV=%s W  Grid=%s W  Load=%s W  MOER=%s  Room=%s",
         datetime.now().strftime("%H:%M:%S"),
         pv_w,
         grid_w,
@@ -230,10 +205,10 @@ def run_ems_cycle() -> None:
     )
     if egauge is not None:
         log.info(
-            "[eGauge] Grid=%.0fW (neg=export)  Cooler=%.0fW  EV=%.0fW",
-            egauge["grid"],
-            egauge["cooler"],
-            egauge["ev"],
+            "[eGauge] Grid=%s W (neg=export)  Cooler CT=%s W  EV CT=%s W",
+            egauge.get("grid_power"),
+            egauge.get("cooler_power"),
+            egauge.get("evcharger_power"),
         )
     else:
         log.warning("[eGauge] unavailable — measurement skipped")
@@ -245,7 +220,11 @@ def run_ems_cycle() -> None:
             ev_data["power_w"],
         )
 
-    pv_producing = pv_w >= PV_MIN_WATTS
+    reported_setpoint = get_coolbot_temp()
+    publish(power, egauge, ev_data, room_temp, moer, policy,
+            coolbot_setpoint_f=reported_setpoint)
+
+    pv_producing = numeric(pv_w) and pv_w >= PV_MIN_WATTS
     grid_clean = moer is not None and moer < CO2_CLEAN_THRESHOLD
     energy_clean = pv_producing or grid_clean
 
@@ -259,30 +238,33 @@ def run_ems_cycle() -> None:
         energy_clean,
     )
 
-    new_setpoint = SETPOINT_COOLTH if energy_clean else SETPOINT_ECON
-    if new_setpoint != _current_setpoint:
-        change_setpoint(new_setpoint)
-        _current_setpoint = new_setpoint
-        log.info("[CoolBot] Setpoint → %d°F", new_setpoint)
-    else:
-        log.info("[CoolBot] Setpoint unchanged at %d°F", _current_setpoint)
-
-    if ev_data is None:
-        log.info("[EV] OpenEVSE unavailable — skipping charging decision")
+    if _stop.is_set():
         return
 
-    excess_w = excess_pv_watts(pv_w, load_w, ev_data["power_w"])
-    ev_amps = choose_ev_amps(excess_w)
-    charge_ev = ev_amps > 0
+    apply_coolbot_target(energy_clean, reported_setpoint)
 
+    if _stop.is_set():
+        return
+
+    surplus_w = (
+        excess_pv_watts(pv_w, load_w, ev_data["power_w"])
+        if ev_data is not None and numeric(pv_w) and numeric(load_w) else 0.0
+    )
     try:
-        set_charging(charge_ev, ev_amps)
-        if charge_ev:
-            log.info("[EV] %s: charging at %d A (excess PV %.0fW)", EV_MODE, ev_amps, excess_w)
-        else:
-            log.info("[EV] %s: charging blocked (excess PV %.0fW)", EV_MODE, excess_w)
+        with ev_control_lock():
+            state = read_state()
+            if _stop.is_set():
+                return
+            manual = state["ev_manual_amps"]
+            if ev_data is None and manual is None:
+                log.info("[EV] OpenEVSE status unavailable — skipping automatic charging decision")
+                return
+            amps = choose_ev_amps(surplus_w, policy) if manual is None else manual
+            set_charging(amps > 0, amps)
+        log.info("[EV] %s requested %d A (estimated surplus solar %.0f W)",
+                 policy if manual is None else "manual", amps, surplus_w)
     except Exception as exc:
-        log.error("[EV] set_charging(%s, %d) failed: %s", charge_ev, ev_amps, exc)
+        log.error("[EV] Charging current request failed: %s", exc)
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
@@ -295,7 +277,7 @@ def _handle_signal(signum, _frame) -> None:
     if _stop.is_set():
         raise KeyboardInterrupt  # second signal: stop waiting for the current cycle
     log.info(
-        "[EMS] %s received — finishing current cycle, then shutting down "
+        "[EMS] %s received — finishing in-flight work, then shutting down "
         "(signal again to force)",
         signal.Signals(signum).name,
     )
@@ -313,7 +295,8 @@ def _sleep_interruptible(seconds: float) -> None:
 def shutdown() -> None:
     """Hand EV control back to the charger so a stopped EMS never leaves it blocked."""
     try:
-        release_claim()
+        with ev_control_lock():
+            release_claim()
         log.info("[EV] Claim released")
     except (requests.ConnectionError, requests.Timeout):
         log.info("[EV] OpenEVSE not reachable — nothing to release")
@@ -322,17 +305,21 @@ def shutdown() -> None:
 
 
 def main() -> None:
+    state = read_state()
     # SIGBREAK only exists on Windows (Ctrl-Break / console close).
     for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
         sig = getattr(signal, name, None)
         if sig is not None:
             signal.signal(sig, _handle_signal)
     log.info("[EMS] Starting up...")
-    log.info("Campus Farm EMS starting — poll every %ds", POLL_INTERVAL)
+    policy = state["charging_policy"]
+    log.info("Campus Farm EMS starting — %s charging, poll every %ds", policy, POLL_INTERVAL)
     try:
         while not _stop.is_set():
             try:
-                run_ems_cycle()
+                run_ems_cycle(policy)
+                if not _stop.is_set() and (workdata := fetch_workdata()) is not None:
+                    record_solark_workdata(*workdata)
             except KeyboardInterrupt:
                 break
             except Exception as exc:

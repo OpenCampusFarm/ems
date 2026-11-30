@@ -3,11 +3,9 @@ import csv
 from datetime import date, timedelta
 import enum
 import logging
-import os
 import signal
+import sys
 from pathlib import Path
-
-import requests
 
 try:
     import RPi.GPIO as GPIO
@@ -22,6 +20,11 @@ except ImportError:
 from dotenv import load_dotenv
 
 from coolbot import CoolBotClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fan_runtime import record_fan_status
+from outdoor_temperature import get_outdoor_temp_api, read_outdoor_temp
+from system_state import read_state
 
 load_dotenv(Path(__file__).parent / ".env")
 
@@ -42,58 +45,10 @@ class FanMode(enum.Enum):
 # --- Fan / Relay config ---
 RELAY_PIN = 23
 POLL_INTERVAL = 30  # seconds between checks
-FAN_MODE = FanMode.FORCE_OFF
-HYSTERESIS = 2.0  # °F deadband
-
-# The coordinates for the UM Campus Farm
-FARM_LAT = 42.3005
-FARM_LON = -83.6655
-
-
-# --- Outdoor temperature ---
-
-
-def read_outdoor_temp() -> float | None:
-    try:
-        base_dir = "/sys/bus/w1/devices/"
-        sensors = [f for f in os.listdir(base_dir) if f.startswith("28-")]
-        if not sensors:
-            log.warning("[Sensor] No DS18B20 sensors found, falling back to Open-Meteo")
-            return None
-        device_file = f"{base_dir}{sensors[0]}/w1_slave"
-        with open(device_file) as f:
-            lines = f.readlines()
-        if "YES" in lines[0]:
-            eq = lines[1].find("t=")
-            if eq != -1:
-                temp_c = float(lines[1][eq + 2 :]) / 1000.0
-                return round((temp_c * 9 / 5) + 32, 2)
-        return None
-    except Exception as e:
-        log.error("[Sensor] Error reading outdoor temp: %s", e)
-        return None
-
-
-def get_outdoor_temp_api() -> float | None:
-    try:
-        resp = requests.get(
-            "https://api.open-meteo.com/v1/forecast",
-            params={
-                "latitude": FARM_LAT,
-                "longitude": FARM_LON,
-                "current": "temperature_2m",
-                "temperature_unit": "fahrenheit",
-                "forecast_days": 1,
-            },
-            timeout=10,
-        )
-        resp.raise_for_status()
-        temp = float(resp.json()["current"]["temperature_2m"])
-        log.info("[Sensor] Outdoor temp (Open-Meteo fallback) = %.1f°F", temp)
-        return temp
-    except Exception as e:
-        log.error("[Sensor] Open-Meteo fallback failed: %s", e)
-        return None
+START_BELOW_SETPOINT_F = 1.0
+ROOM_HYSTERESIS_F = 0.5
+START_OUTDOOR_DIFFERENCE_F = 3.0
+STOP_OUTDOOR_DIFFERENCE_F = 1.0
 
 def save_historical_outdoor_temps_csv( 
     
@@ -173,7 +128,8 @@ def save_historical_outdoor_temps_csv(
         log.error("[Sensor] Failed to save historical temperatures: %s", e)
         return None
 def get_outdoor_temp() -> float | None:
-    return read_outdoor_temp() or get_outdoor_temp_api()
+    temp_f = read_outdoor_temp()
+    return temp_f if temp_f is not None else get_outdoor_temp_api()
 
 
 # --- Fan relay ---
@@ -181,8 +137,7 @@ def get_outdoor_temp() -> float | None:
 
 def setup_gpio():
     GPIO.setmode(GPIO.BCM)
-    GPIO.setup(RELAY_PIN, GPIO.OUT)
-    GPIO.output(RELAY_PIN, GPIO.LOW)  # LOW = relay off at startup
+    GPIO.setup(RELAY_PIN, GPIO.OUT, initial=GPIO.LOW)
 
 
 def set_fan(on: bool):
@@ -190,35 +145,34 @@ def set_fan(on: bool):
     log.info("[Fan] %s", "ON" if on else "OFF")
 
 
+def publish_fan_status(mode: FanMode, on: bool, *, room_f=None, outdoor_f=None):
+    try:
+        record_fan_status(mode.value, on, room_f=room_f, outdoor_f=outdoor_f)
+    except OSError as error:
+        log.warning("[Fan] Could not report relay status: %s", error)
+
+
 # --- Main control loop ---
 
 
-async def control_loop():
+async def control_loop(mode: FanMode):
+    if mode is not FanMode.AUTO:
+        fan_on = mode is FanMode.FORCE_ON
+        set_fan(fan_on)
+        publish_fan_status(mode, fan_on)
+        await asyncio.Event().wait()
+        return
+
     fan_on = False
     while True:
+        room = outdoor = None
         try:
             async with CoolBotClient() as cb:
                 outdoor = get_outdoor_temp()
                 room = cb.room_temp
                 setpoint = cb.set_temp_f
 
-                if FAN_MODE is FanMode.FORCE_ON:
-                    log.info(
-                        "[Fan] FORCE_ON — fan forced ON (outdoor=%s°F, room=%s°F)",
-                        f"{outdoor:.1f}" if outdoor is not None else "N/A",
-                        f"{room:.1f}" if room is not None else "N/A",
-                    )
-                    fan_on = True
-                    set_fan(True)
-                elif FAN_MODE is FanMode.FORCE_OFF:
-                    log.info(
-                        "[Fan] FORCE_OFF — fan forced OFF (outdoor=%s°F, room=%s°F)",
-                        f"{outdoor:.1f}" if outdoor is not None else "N/A",
-                        f"{room:.1f}" if room is not None else "N/A",
-                    )
-                    fan_on = False
-                    set_fan(False)
-                elif not cb.is_running:
+                if not cb.is_running:
                     log.warning("[CoolBot] Offline or off — fan OFF")
                     fan_on = False
                     set_fan(False)
@@ -231,33 +185,23 @@ async def control_loop():
                     )
                     fan_on = False
                     set_fan(False)
-                elif not fan_on and (
-                    outdoor + HYSTERESIS < setpoint and room > setpoint + HYSTERESIS
-                ):
-                    fan_on = True
-                    log.info(
-                        "[Fan] outdoor=%.1f°F < setpoint=%.1f°F < room=%.1f°F — fan ON",
-                        outdoor,
-                        setpoint,
-                        room,
-                    )
-                    set_fan(True)
-                elif fan_on and (outdoor >= setpoint or room <= setpoint):
-                    fan_on = False
-                    log.info(
-                        "[Fan] outdoor=%.1f°F, setpoint=%.1f°F, room=%.1f°F — fan OFF",
-                        outdoor,
-                        setpoint,
-                        room,
-                    )
-                    set_fan(False)
                 else:
+                    state = read_state()
+                    start_f = setpoint - START_BELOW_SETPOINT_F
+                    if state["coolbot"] == "auto" and setpoint == state["coolbot_other_f"]:
+                        start_f = min(start_f, state["coolbot_clean_f"])
+                    stop_f = start_f - ROOM_HYSTERESIS_F
+                    cooler_by = room - outdoor
+                    if fan_on:
+                        next_on = not (room <= stop_f or cooler_by <= STOP_OUTDOOR_DIFFERENCE_F)
+                    else:
+                        next_on = room >= start_f and cooler_by >= START_OUTDOOR_DIFFERENCE_F
+                    if next_on != fan_on:
+                        fan_on = next_on
+                        set_fan(fan_on)
                     log.info(
-                        "[Fan] outdoor=%.1f°F, setpoint=%.1f°F, room=%.1f°F — fan %s (no change)",
-                        outdoor,
-                        setpoint,
-                        room,
-                        "ON" if fan_on else "OFF",
+                        "[Fan] outdoor=%.1f°F, setpoint=%.1f°F, room=%.1f°F, start=%.1f°F, stop=%.1f°F — fan %s",
+                        outdoor, setpoint, room, start_f, stop_f, "ON" if fan_on else "OFF",
                     )
 
         except Exception as e:
@@ -265,6 +209,7 @@ async def control_loop():
             fan_on = False
             set_fan(False)
 
+        publish_fan_status(mode, fan_on, room_f=room, outdoor_f=outdoor)
         await asyncio.sleep(POLL_INTERVAL)
 
 
@@ -280,10 +225,10 @@ def _install_shutdown_handlers(loop: asyncio.AbstractEventLoop, task: asyncio.Ta
             signal.signal(sig, handler)
 
 
-async def run():
+async def run(mode: FanMode):
     # Any shutdown signal cancels the control loop so the CoolBot connection
     # closes cleanly and main() can switch the relay off.
-    task = asyncio.create_task(control_loop())
+    task = asyncio.create_task(control_loop(mode))
     _install_shutdown_handlers(asyncio.get_running_loop(), task)
     try:
         await task
@@ -293,12 +238,18 @@ async def run():
 
 def main():
     log.info("[Fan] Starting up...")
+    mode = FanMode(read_state()["fan"])
+    log.info("[Fan] Mode: %s", mode.value)
     setup_gpio()
     try:
-        asyncio.run(run())
+        if mode is FanMode.AUTO:
+            set_fan(False)
+            publish_fan_status(mode, False)
+        asyncio.run(run(mode))
     finally:
         log.info("[Fan] Shutting down — fan OFF, releasing GPIO")
         set_fan(False)
+        publish_fan_status(mode, False)
         GPIO.cleanup()
 
 

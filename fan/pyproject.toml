@@ -8,5 +8,6 @@ dependencies = [
     "websockets>=16.0",
     "python-dotenv>=1.0",
     "requests>=2.32",
+    "sqlalchemy>=2.0.45,<3",
     "RPi.GPIO>=0.7; sys_platform == 'linux'",
 ]
