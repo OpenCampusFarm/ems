@@ -32,70 +32,85 @@ core/
 
 ## Real-Time Decision Logic
 
-Every `POLL_INTERVAL` seconds (default 300 seconds), the EMS:
+The EMS runs a control cycle, then waits `POLL_INTERVAL` seconds (default 300 seconds). Device requests, retries, and telemetry storage add to the actual time between cycles.
+
+Each cycle:
 
 1. Reads SolArk inverter PV, grid, and total load power.
 2. Reads WattTime’s marginal operating emissions rate (MOER), in lb CO₂/MWh.
-3. Reads CoolBot room temperature, OpenEVSE status and charging power, and eGauge measurements.
-4. Determines whether energy is **clean**:
-   - PV ≥ 500 W, **or**
-   - MOER < 1,400 lb CO₂/MWh.
-5. Applies the CoolBot setpoint:
-   - **Clean:** 45 °F.
-   - **Dirty:** 50 °F.
+3. Reads CoolBot room temperature and reported setpoint, OpenEVSE status and power, and eGauge measurements.
+4. Publishes available measurements to dashboard telemetry.
+5. Applies CoolBot and EV control settings.
 
-A CoolBot command is sent only when the selected setpoint differs from the EMS’s locally tracked setpoint.
+### CoolBot Control
 
-### EV Charging: Excess PV Only
+Energy is considered **clean** when either:
 
-EV charging uses excess PV, independently of grid carbon intensity, on every day. The EMS does not intentionally enable grid or nighttime charging. The truck stops drawing power when full.
+- PV ≥ 500 W, or
+- Grid MOER < 1,400 lb CO₂/MWh.
 
-SolArk’s total load includes EV charging, so measured OpenEVSE power is removed before calculating excess PV:
+The EMS reads CoolBot control settings from `system.db` each cycle:
 
-```text
-site load excluding EV = max(SolArk load − OpenEVSE power, 0)
-excess PV = PV − site load excluding EV
-```
+- If CoolBot control is `off`, the EMS does not send a setpoint command.
+- Otherwise, it selects `coolbot_clean_f` for clean energy or `coolbot_other_f` for other conditions.
+- Default targets are **45 °F clean** and **50 °F other**, as configured in system state.
 
-Charging mode is set with `EV_MODE`. Power thresholds assume 240 V:
+The selected target is compared with the setpoint reported by CoolBot. If they differ, the EMS sends the target again. This allows subsequent cycles to retry until the device reports the requested setpoint.
 
-- **`binary` (default):** charge at **12 A** when excess PV is at least **2,880 W**; otherwise block charging.
-- **`staged`:** charge at the highest fully covered level:
-  - **6 A:** at least **1,440 W**.
-  - **20 A:** at least **4,800 W**.
-  - **34 A:** at least **8,160 W**.
-  - **48 A:** at least **11,520 W**.
-  - Below **1,440 W:** block charging.
+If WattTime is unavailable, the clean-energy decision uses PV alone.
 
-These thresholds apply at each measurement. Changes in sunlight or site loads between polls can cause grid use; the polling loop is not a continuous zero-import guarantee.
+### Automatic EV Charging
+
+Automatic charging uses estimated surplus PV, independently of grid carbon intensity.
+
+Surplus is calculated by `excess_pv_watts()` in `ev_current_policy.py`, using:
+
+- SolArk PV power.
+- SolArk total load power.
+- OpenEVSE charging power.
+
+Measured EV power is used to exclude the charger’s own demand from site loads.
+
+The charging policy is read from `system.db` **at EMS startup** and passed to `choose_ev_amps()` each cycle. Charging levels and selection rules are defined in `ev_current_policy.py`.
+
+### Manual EV Current
+
+The EMS reads `ev_manual_amps` from `system.db` each cycle:
+
+- **No manual value:** use the automatic charging policy.
+- **Manual value present:** request that current instead of the automatic result.
+- **Zero amps:** block charging through the EVSE claim.
+
+Manual current bypasses the surplus-PV calculation and can therefore allow grid or nighttime charging. A manual request can also be attempted when OpenEVSE status is unavailable.
 
 ### OpenEVSE Control
 
-`Loads/openevse.py` communicates with the charger over its local HTTP API.
+Charging is controlled through an **EVSE claim**:
 
-- **Status:** `GET /status` reads charger state, vehicle connection status, and charging power.
-- **Allow charging:** `POST /claims/<client_id>` with `state: "active"`, `auto_release: true`, and the selected `charge_current`.
-- **Block charging:** `POST /claims/<client_id>` with `state: "disabled"` and `auto_release: true`.
-- **Release control:** `DELETE /claims/<client_id>` removes the EMS claim.
+- A positive requested current enables charging and sets the current.
+- A zero requested current disables charging.
+- On shutdown, the EMS attempts to release its claim and return control to the charger.
 
-Charging is controlled through an **EVSE claim**, not the manual override. The HTTP API claim has priority **500**, below the LCD/web UI manual override at priority **1000**, so a person at the charger can override the EMS.
+The HTTP API claim has priority **500**, below the charger’s LCD/web UI manual override at priority **1000**. Local manual override can therefore take precedence over the EMS.
 
-Blocking uses the `disabled` claim state rather than a zero-amp current request: the firmware raises a low current request to the charger minimum instead of stopping charging.
+CoolBot and EV control operations use their respective control locks when reading settings and issuing commands.
 
-On shutdown, the EMS attempts to release its claim and return control to the charger’s own logic. Manual overrides and charger behavior after release are outside the EMS’s excess-PV policy.
+### Monitoring and Telemetry
 
-### Monitoring and Unavailable Data
+The EMS logs available inverter power, grid MOER, room temperature, OpenEVSE status, and eGauge readings.
 
-Each cycle logs inverter power, grid MOER, room temperature, OpenEVSE status, and available eGauge grid, cooler, and EV power. eGauge grid power is negative when exporting; cooler and EV readings are reported as positive consumption.
+eGauge register and channel measurements are collected for monitoring.
 
-**eGauge is measurement-only** and does not determine charging decisions.
+Each cycle publishes dashboard telemetry, including the reported CoolBot setpoint and charging policy.
 
-- **SolArk unavailable:** skip the cycle without changing existing controls.
-- **WattTime unavailable:** use PV production alone to determine the CoolBot setpoint.
-- **OpenEVSE status unavailable:** skip the charging decision.
-- **eGauge unavailable:** continue control without its measurements.
+### Unavailable Data
 
-The loop waits 300 seconds after each cycle finishes, so the actual time between decisions also includes device requests and retries.
+- **SolArk unavailable:** continue the cycle with missing power values rather than skipping all control.
+- **Missing or nonnumeric PV/load:** use zero estimated surplus for automatic EV current selection.
+- **WattTime unavailable:** use PV alone for the clean-energy signal.
+- **OpenEVSE status unavailable:** skip automatic EV charging, but allow an explicit manual-current request.
+- **CoolBot reported setpoint unavailable:** attempt to send the selected target when CoolBot control is enabled.
+- **eGauge unavailable:** continue without its monitoring measurements.
 
 ## Setup
 
