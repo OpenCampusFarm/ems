@@ -1,5 +1,4 @@
 import time
-import time
 
 from Loads import openevse as ev
 

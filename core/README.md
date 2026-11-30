@@ -2,7 +2,7 @@
 
 Campus Farm EMS real-time control and offline simulation.
 
-The real-time energy management system (EMS) reads solar/grid power and carbon intensity every 5 minutes, then adjusts the CoolBot setpoint and OpenEVSE charging.
+The real-time energy management system (EMS) reads solar/grid power and carbon intensity approximately every 5 minutes, then adjusts the CoolBot setpoint and OpenEVSE charging.
 
 The offline simulation compares **No EMS**, **Binary EMS**, and **Staged EMS** using measured solar production, grid emissions, outdoor temperatures, and models of the cooler, truck, fans, and stationary battery.
 
@@ -16,49 +16,86 @@ core/
 ├── egauge_client.py               # eGauge power meter client
 ├── egauge_client_test.py          # Manual eGauge connectivity test
 ├── simulation_ems.py              # Offline models, inputs, and simulation engine
-├── run_simulation_ems.py          # Simulation CLI, summaries, and plotting 
+├── run_simulation_ems.py          # Simulation CLI, summaries, and plotting
 ├── ev_real_data_simulation.py     # Base EV model used by the simulation
 ├── ev_demo_outputs.py             # EV-specific simulation outputs
-├── integrated_demo_outputs.py     # Integrated simulation reports and plots
-├── binary_charge_speed.py         # Sweep Binary charging currents and solar charging rules
-├── cooler_analysis.py             # Plot cooler energy, temperature ranges, and violations
-├── cooler_validation.py           # Compare measured and simulated cooler temperatures
-└── validate_model.py              # Compare original/tuned models with SolArk inverter data
-├── Data/                          # Solar, emissions, and outdoor temperature inputs
+├── integrated_demo_outputs.py    # Integrated simulation reports and plots
+├── binary_charge_speed.py        # Sweep Binary charging currents and solar charging rules
+├── cooler_analysis.py            # Plot cooler energy, temperature ranges, and violations
+├── cooler_validation.py          # Compare measured and simulated cooler temperatures
+├── validate_model.py             # Compare original/tuned models with SolArk inverter data
+├── Data/                        # Solar, emissions, and outdoor temperature inputs
 └── Loads/
-    ├── coolbot.py                 # CoolBot AC controller (Blynk WebSocket)
-    └── openevse.py                # OpenEVSE charger (HTTP API, EVSE claim)
+    ├── coolbot.py                # CoolBot AC controller (Blynk WebSocket)
+    └── openevse.py               # OpenEVSE charger (local HTTP API, EVSE claim)
 ```
 
 ## Real-Time Decision Logic
 
-Every `POLL_INTERVAL` seconds (default 300 seconds):
+Every `POLL_INTERVAL` seconds (default 300 seconds), the EMS:
 
-1. Read the SolArk inverter: PV watts and grid watts.
-2. Read WattTime: marginal operating emissions rate (MOER), in lb CO₂/MWh.
-3. Determine whether energy is **clean**:
+1. Reads SolArk inverter PV, grid, and total load power.
+2. Reads WattTime’s marginal operating emissions rate (MOER), in lb CO₂/MWh.
+3. Reads CoolBot room temperature, OpenEVSE status and charging power, and eGauge measurements.
+4. Determines whether energy is **clean**:
    - PV ≥ 500 W, **or**
    - MOER < 1,400 lb CO₂/MWh.
-4. Apply the CoolBot setpoint:
+5. Applies the CoolBot setpoint:
+   - **Clean:** 45 °F.
+   - **Dirty:** 50 °F.
 
-| Condition | CoolBot setpoint |
-| --- | --- |
-| Clean | 45 °F |
-| Dirty | 50 °F |
+A CoolBot command is sent only when the selected setpoint differs from the EMS’s locally tracked setpoint.
 
-Each cycle also logs eGauge grid, CoolBot, and EV power for monitoring.
+### EV Charging: Excess PV Only
 
-5. Select EV charging from excess PV: PV minus site loads, excluding the EV.
+EV charging uses excess PV, independently of grid carbon intensity, on every day. The EMS does not intentionally enable grid or nighttime charging. The truck stops drawing power when full.
 
-Charging mode is set with `EV_MODE`:
+SolArk’s total load includes EV charging, so measured OpenEVSE power is removed before calculating excess PV:
 
-- **`binary` (default):** charge at 12 A while excess PV is at least 2,880 W; otherwise block charging.
-- **`staged`:** charge at the highest of 6, 20, 34, or 48 A that excess PV fully covers; otherwise block charging.
+```text
+site load excluding EV = max(SolArk load − OpenEVSE power, 0)
+excess PV = PV − site load excluding EV
+```
 
+Charging mode is set with `EV_MODE`. Power thresholds assume 240 V:
 
-EV charging is switched with an **EVSE claim** (`POST /claims/<id>`, state `active`/`disabled`, API priority 500). The charger’s LCD/manual override (priority 1000) can still take control.
+- **`binary` (default):** charge at **12 A** when excess PV is at least **2,880 W**; otherwise block charging.
+- **`staged`:** charge at the highest fully covered level:
+  - **6 A:** at least **1,440 W**.
+  - **20 A:** at least **4,800 W**.
+  - **34 A:** at least **8,160 W**.
+  - **48 A:** at least **11,520 W**.
+  - Below **1,440 W:** block charging.
 
-Vehicle state of charge (SOC) is not used by the real-time controller; the vehicle ends charging when it reaches its configured limit.
+These thresholds apply at each measurement. Changes in sunlight or site loads between polls can cause grid use; the polling loop is not a continuous zero-import guarantee.
+
+### OpenEVSE Control
+
+`Loads/openevse.py` communicates with the charger over its local HTTP API.
+
+- **Status:** `GET /status` reads charger state, vehicle connection status, and charging power.
+- **Allow charging:** `POST /claims/<client_id>` with `state: "active"`, `auto_release: true`, and the selected `charge_current`.
+- **Block charging:** `POST /claims/<client_id>` with `state: "disabled"` and `auto_release: true`.
+- **Release control:** `DELETE /claims/<client_id>` removes the EMS claim.
+
+Charging is controlled through an **EVSE claim**, not the manual override. The HTTP API claim has priority **500**, below the LCD/web UI manual override at priority **1000**, so a person at the charger can override the EMS.
+
+Blocking uses the `disabled` claim state rather than a zero-amp current request: the firmware raises a low current request to the charger minimum instead of stopping charging.
+
+On shutdown, the EMS attempts to release its claim and return control to the charger’s own logic. Manual overrides and charger behavior after release are outside the EMS’s excess-PV policy.
+
+### Monitoring and Unavailable Data
+
+Each cycle logs inverter power, grid MOER, room temperature, OpenEVSE status, and available eGauge grid, cooler, and EV power. eGauge grid power is negative when exporting; cooler and EV readings are reported as positive consumption.
+
+**eGauge is measurement-only** and does not determine charging decisions.
+
+- **SolArk unavailable:** skip the cycle without changing existing controls.
+- **WattTime unavailable:** use PV production alone to determine the CoolBot setpoint.
+- **OpenEVSE status unavailable:** skip the charging decision.
+- **eGauge unavailable:** continue control without its measurements.
+
+The loop waits 300 seconds after each cycle finishes, so the actual time between decisions also includes device requests and retries.
 
 ## Setup
 
@@ -70,14 +107,17 @@ cp .env.example .env
 
 Key variables:
 
-| Variable | Description |
-| --- | --- |
-| `WT_USERNAME` / `WT_PASSWORD` | WattTime API credentials |
-| `SIT_EMAIL` / `SIT_PASSWORD` | CoolBot (Store It Cold) credentials |
-| `SOLARK_USERNAME` / `SOLARK_PASSWORD` | SolArk cloud credentials |
-| `OPENEVSE_URI` / `OPENEVSE_USER` / `OPENEVSE_PASSWORD` | OpenEVSE charger; default URI is `http://openevse.local`, authentication optional |
-| `OPENEVSE_CLAIM_ID` | Numeric EVSE claim client ID; default 20 |
-| `EGAUGE_METER_NAME` / `EGAUGE_USER` / `EGAUGE_PASSWORD` | eGauge meter configuration |
+- `WT_USERNAME` / `WT_PASSWORD`: WattTime API credentials.
+- `WT_REGION`: WattTime region; default `MISO_DETROIT`.
+- `SIT_EMAIL` / `SIT_PASSWORD`: CoolBot (Store It Cold) credentials.
+- `SOLARK_USERNAME` / `SOLARK_PASSWORD`: SolArk cloud credentials.
+- `OPENEVSE_URI`: OpenEVSE charger address; default `http://openevse-ae68.local`.
+- `OPENEVSE_USER` / `OPENEVSE_PASSWORD`: optional OpenEVSE HTTP authentication.
+- `OPENEVSE_CLAIM_ID`: numeric EVSE claim client ID; default `20`.
+- `EGAUGE_METER_NAME` / `EGAUGE_USER` / `EGAUGE_PASSWORD`: eGauge meter configuration.
+- `EV_MODE`: `binary` (default) or `staged`.
+
+OpenEVSE HTTP requests use a 10-second timeout. The charger must be reachable from the machine running the EMS.
 
 ## Running the Real-Time EMS
 
@@ -86,6 +126,8 @@ From `core/`:
 ```bash
 uv run python main.py
 ```
+
+The EMS handles shutdown signals and attempts to release its OpenEVSE claim before exiting.
 
 ## Offline Simulation
 
@@ -289,6 +331,173 @@ Additional reports and charts are generated by `ev_demo_outputs.py` and `integra
 - Minimum, final, and departure truck SOC.
 - Departures below 30% SOC.
 - Cooler temperature extrema and out-of-range minutes.
+
+### Adding New Device Classes
+
+Device models are defined in `simulation_ems.py` and connected explicitly inside `run_minutes()`. There is no automatic device registry: adding a class also requires updating the simulation loop, power accounting, and outputs.
+
+
+#### 1. Define parameters and state
+
+`SimCooler.__init__()` defines equipment parameters and initializes its state:
+
+```python
+self.outdoor_temp = outdoor_f
+self.setpoint = setpoint_f
+self.dt = 1.0 / 60.0
+self.temp = setpoint_f + 1.0
+self._on = False
+self.fan_on = False
+self._compressor_demand = False
+```
+
+For a new device, identify:
+
+- Equipment parameters, such as rated power, efficiency, or capacity.
+- State variables, such as temperature, stored energy, or operating status.
+- Initial conditions.
+- Operating limits.
+- Simulation step duration.
+
+Use **kW** for electrical power, **kWh** for energy, and **hours** for step duration. Document other units explicitly.
+
+#### 2. Separate control commands from physical behavior
+
+The cooler receives a setpoint through `change_setpoint()`:
+
+```python
+def change_setpoint(self, sp: float) -> None:
+    self.setpoint = sp
+```
+
+Its `update()` method then applies thermostat and fan rules and advances the temperature model:
+
+```python
+cooler.change_setpoint(sp)
+cooler.update(float(row["outdoor_f"]), fan_installed)
+```
+
+Follow the same separation for new devices:
+
+- The controller selects a command.
+- The device model applies operating limits and advances its state.
+- The device reports its actual electrical demand.
+
+Keep physical behavior in the device class rather than duplicating it across controller modes.
+
+#### 3. Expose actual electrical demand
+
+`SimCooler.instant_power_kw` reports electrical demand using compressor and fan duty:
+
+```python
+ac_kw = max(
+    0.0,
+    COOLER_ELECTRIC_KW
+    + COOLER_ELECTRIC_KW_PER_F
+    * (self.outdoor_temp - COOLER_ELECTRIC_REF_F),
+) * getattr(self, "compressor_duty", float(self._on))
+
+return ac_kw + FAN_ELECTRIC_KW * getattr(self, "fan_duty", 0.0)
+```
+
+A new device should similarly expose the electrical power actually consumed during the step, accounting for limits, cycling, or partial operation.
+
+#### 4. Create the device inside `run_minutes()`
+
+The cooler is instantiated at the beginning of each run:
+
+```python
+cooler = SimCooler(
+    outdoor_f=float(inputs["outdoor_f"].iloc[0])
+)
+```
+
+Instantiate new devices in the same setup section.
+
+Each call to `run_minutes()` must create fresh device instances so controller comparisons and warm-up passes do not accidentally share mutable state.
+
+#### 5. Define behavior for each controller
+
+The cooler’s command is selected inside the minute loop:
+
+```python
+if controller == "without-ems":
+    sp = SETPOINT_NO_EMS
+else:
+    sp = ems_setpoint(pv_kw, moer)
+```
+
+Define the new device’s behavior for:
+
+- `without-ems`: baseline operation.
+- `with-ems`: Binary EMS operation.
+- `staged-ems`: Staged EMS operation.
+
+Specify whether commands are recalculated every minute or every `DECISION_MINUTES`. The cooler setpoint is currently evaluated every minute; EMS truck charging decisions are held between five-minute decision steps.
+
+#### 6. Include the device in power accounting
+
+The cooler’s demand is subtracted before selecting truck charging power:
+
+```python
+surplus_kw = (
+    pv_ac_kw
+    - cooler.instant_power_kw
+    - other_kw
+    - standby_kw
+)
+```
+
+It is also passed to battery dispatch:
+
+```python
+batt_power, grid_sell, grid_buy = battery.dispatch(
+    pv_ac_kw,
+    cooler.instant_power_kw,
+    ev.input_power_kw,
+    timestamp.hour,
+    other_kw=other_kw + standby_kw,
+)
+```
+
+Include a new device’s demand in both calculations, exactly once.
+
+Decide whether the stationary battery may supply it:
+
+
+For flexible PV-controlled devices, define priority relative to the cooler, truck, and battery. Allocate surplus in that order so multiple devices do not claim the same available PV.
+
+#### 7. Add minute outputs and summary metrics
+
+The cooler records both state and electrical demand:
+
+```python
+"setpoint_f": sp,
+"cooler_temp_f": cooler.temp,
+"cooler_kw": cooler.instant_power_kw,
+"fan_kw": FAN_ELECTRIC_KW * cooler.fan_duty,
+"compressor_kw": (
+    cooler.instant_power_kw
+    - FAN_ELECTRIC_KW * cooler.fan_duty
+),
+```
+
+Add equivalent fields for the new device, such as:
+
+- Control command.
+- Operating status.
+- Actual electrical power.
+- Relevant temperature, capacity, or stored-energy state.
+
+Update `run_simulation_ems.py` for summary calculations and `integrated_demo_outputs.py` for relevant reports and plots.
+
+For one-minute records, calculate electrical energy by summing power and dividing by 60. For example:
+
+```python
+cooler_kwh = minutes["cooler_kw"].sum() / 60.0
+```
+
+Avoid double-counting component outputs: `cooler_kw` already includes both compressor and fan electricity.
 
 
 # Analysis and Validation Tools
