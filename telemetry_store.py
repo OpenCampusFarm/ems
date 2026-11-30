@@ -5,6 +5,7 @@ import logging
 import os
 import time
 from contextlib import contextmanager
+from itertools import pairwise
 from math import isfinite
 from pathlib import Path
 
@@ -219,14 +220,49 @@ def _restore_battery_night_history(db, cutoff, is_night):
     )
 
 
-def record_equipment_carbon(samples, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY, *, now=None,
-                            restore_night_history=None):
+def restore_battery_night_history(start, end, is_night, estimate, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY):
+    """Fill missing estimates for one night from the previously recorded power and MOER."""
+    cutoff = time.time() - RETENTION_DAYS * DAY
+    with sqlite_engine(path, timeout=SQLITE_TIMEOUT).begin() as db:
+        _begin_write(db, legacy, cutoff)
+        _restore_battery_night_history(db, cutoff, is_night)
+        covered = db.exec_driver_sql(
+            """SELECT ts - minutes * 60, ts FROM equipment_carbon_samples
+               WHERE ts > ? AND ts <= ? AND battery_night_avoided_lb IS NOT NULL""",
+            (start, end),
+        ).all()
+        readings = db.exec_driver_sql(
+            """SELECT ts, battery_w, solark_grid_w, moer FROM samples
+               WHERE ts BETWEEN ? AND ? ORDER BY ts""",
+            (start, end),
+        ).all()
+        estimates = []
+        for (previous, *previous_values), (stamp, *values) in pairwise(readings):
+            minutes = (stamp - previous) / 60
+            if not 1 <= minutes <= 12 or not all(numeric(value) for value in (*previous_values, *values)):
+                continue
+            if any(started < stamp and previous < ended for started, ended in covered):
+                continue
+            avoided = estimate(*values, minutes)
+            if avoided is not None:
+                estimates.append((stamp, minutes, avoided))
+        if not estimates:
+            return 0
+        return db.exec_driver_sql(
+            """INSERT INTO equipment_carbon_samples (ts, minutes, battery_night_avoided_lb)
+               VALUES (?, ?, ?)
+               ON CONFLICT(ts) DO UPDATE SET battery_night_avoided_lb = excluded.battery_night_avoided_lb
+               WHERE equipment_carbon_samples.battery_night_avoided_lb IS NULL
+                 AND equipment_carbon_samples.minutes = excluded.minutes""",
+            estimates,
+        ).rowcount
+
+
+def record_equipment_carbon(samples, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY, *, now=None):
     """Save interval end, minutes, then fan, EV, CoolBot, and battery net, import, and night savings in lb."""
     cutoff = (time.time() if now is None else now) - RETENTION_DAYS * DAY
     with sqlite_engine(path, timeout=SQLITE_TIMEOUT).begin() as db:
         _begin_write(db, legacy, cutoff)
-        if restore_night_history is not None:
-            _restore_battery_night_history(db, cutoff, restore_night_history)
         _execute_many(
             db,
             """INSERT OR REPLACE INTO equipment_carbon_samples

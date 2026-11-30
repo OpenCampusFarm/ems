@@ -24,7 +24,7 @@ import logging
 import sys
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
@@ -50,7 +50,9 @@ from dashboard_telemetry import build_sample
 from fan_runtime import read_auto_fan_reading
 from outdoor_temperature import read_outdoor_temp
 from system_state import read_state
-from telemetry_store import TELEMETRY_DB, numeric, read_coolbot_setpoint, record_equipment_carbon
+from telemetry_store import (
+    TELEMETRY_DB, numeric, read_coolbot_setpoint, record_equipment_carbon, restore_battery_night_history,
+)
 
 load_dotenv(Path(__file__).parent / ".env")
 
@@ -96,6 +98,16 @@ def is_farm_night(stamp):
     local_time = datetime.fromtimestamp(stamp, FARM_TIME)
     sunrise, sunset = farm_daylight(local_time.date())
     return local_time < sunrise or local_time >= sunset
+
+
+def last_completed_night(local_time):
+    morning = local_time.date()
+    sunrise, _ = farm_daylight(morning)
+    if local_time < sunrise:
+        morning -= timedelta(days=1)
+        sunrise, _ = farm_daylight(morning)
+    _, sunset = farm_daylight(morning - timedelta(days=1))
+    return sunset.timestamp(), sunrise.timestamp()
 
 
 def signed_grid_watts(flow: dict) -> float:
@@ -208,6 +220,21 @@ class CarbonPublisher:
         self.battery_history_restored = False
         self._reset_pending()
 
+    def restore_history(self):
+        if self.battery_history_restored:
+            return
+        start, end = last_completed_night(datetime.now(FARM_TIME))
+        try:
+            restored = restore_battery_night_history(
+                start, end, is_farm_night, estimate_battery_purchase_avoided_lb,
+            )
+        except (OSError, SQLAlchemyError) as exc:
+            log.warning("[Carbon] Could not restore last night's battery estimates: %s", exc)
+            return
+        self.battery_history_restored = True
+        if restored:
+            log.info("[Carbon] Restored %d battery CO₂ estimates from last night's power readings", restored)
+
     def _reset_pending(self) -> None:
         self.pending = {"minutes": 0, "grid_buy_kwh": 0.0, "moer_minutes": 0.0,
                         "baseline_co2_lb": 0.0, "without_ems_co2_lb": 0.0,
@@ -293,8 +320,7 @@ class CarbonPublisher:
                 (stamp, minutes, self._fan_avoided_lb(fan_reading, grid, minutes),
                  estimate_ev_avoided_lb(sample, ev_status, self.moer_lb_per_mwh, minutes),
                  coolbot_avoided, None, None, battery_night),
-            ), restore_night_history=None if self.battery_history_restored else is_farm_night)
-            self.battery_history_restored = True
+            ))
         except (OSError, SQLAlchemyError) as exc:
             log.warning("[Carbon] Could not save Portal telemetry: %s", exc)
         if self.publish_drupal:
@@ -385,6 +411,8 @@ def main() -> None:
     cycle_minutes = max(1, round(PUBLISH_INTERVAL / 60))   # each reading stands for this many minutes
     while True:
         try:
+            if carbon is not None:
+                carbon.restore_history()
             flow = fetch_plant_data(preserve_missing=True)
             if flow is None:
                 log.warning("[SolArk] No flow data available — skipping publish")
