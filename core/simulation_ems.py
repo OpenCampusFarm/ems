@@ -16,7 +16,7 @@ Truck: charge limit EV_SOC_TARGET (80%), deliveries Tuesday and Thursday 9 AM–
 Truck charging, decided every DECISION_MINUTES like the real EMS, from excess solar only:
   - No EMS : full power whenever below the limit
   - Binary : BINARY_AMPS (12 A = 2.88 kW) while excess solar covers it
-  - Staged : highest of STAGED_AMPS (6/20/34/48 A) that excess solar covers
+  - Staged : highest charging level that excess solar covers
 
 Usage (from the repo folder):
     python core/simulation.py                              # week of 9/20
@@ -33,6 +33,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from ev_current_policy import EV_CHARGER_VOLTS as OPENEVSE_VOLTS
+from ev_current_policy import EV_STAGED_AMPS as STAGED_AMPS
 from ev_real_data_simulation import EV
 
 
@@ -100,18 +102,10 @@ BATT_TOU_SCHEDULE = (
 
 # ── Charger ───────────────────────────────────────────────────────────────────
 # OpenEVSE Advanced Series 48A (J1772)
-OPENEVSE_VOLTS = 240
-OPENEVSE_MIN_A = 6
-OPENEVSE_MAX_A = 48
 # Binary: one current, on or off. 12 A (2.88 kW) was the slowest current that kept the
 # truck. Same as real_time_ems.py EV_CHARGE_AMPS.
 BINARY_AMPS = 12
-# Staged: off and 4 levels evenly spaced from 6 A to 48 A (14 A apart) = 6, 20, 34, 48 A.
-# Same as real_time_ems.py EV_STAGED_AMPS.
-STAGED_AMPS = tuple(
-    OPENEVSE_MIN_A + i * (OPENEVSE_MAX_A - OPENEVSE_MIN_A) // 3 for i in range(4)
-)
-# amps × volts → kW: 12 A = 2.88 kW; staged = 1.44 / 4.8 / 8.16 / 11.52 kW
+# amps × volts → kW
 BINARY_KW = BINARY_AMPS * OPENEVSE_VOLTS / 1000
 STAGED_KW = tuple(amps * OPENEVSE_VOLTS / 1000 for amps in STAGED_AMPS)
 
@@ -359,7 +353,7 @@ def binary_charger_kw(surplus_kw: float) -> float:
 def staged_charger_kw(surplus_kw: float) -> float:
     """Highest staged level the excess solar fully covers (rounded down), otherwise off."""
     covered = [level for level in STAGED_KW if min(level, EV_CHARGER_KW) <= surplus_kw]   # levels solar can pay for
-    return min(max(covered), EV_CHARGER_KW) if covered else 0.0                           # e.g. 6 kW excess → 4.8 kW (20 A)
+    return min(max(covered), EV_CHARGER_KW) if covered else 0.0
 
 
 # ── Week inputs ───────────────────────────────────────────────────────────────

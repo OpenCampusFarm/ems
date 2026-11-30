@@ -56,7 +56,8 @@
 {% if message %}<p class="notice" role="status">{{ message }}</p>{% endif %}
 {% if state %}
 <div class="control-grid">
-    {{ mode_card('charging_policy', 'EV charging policy', 'Binary requests 12 A. Staged selects from 6, 20, 34, and 48 A. Both pause when estimated surplus solar is too low.') }}
+    {% set staged_levels = (staged_amps[:-1] | join(', ')) ~ ', and ' ~ staged_amps[-1] %}
+    {{ mode_card('charging_policy', 'EV charging policy', 'Binary requests 12 A. Staged selects from ' ~ staged_levels ~ ' A. Both pause when estimated surplus solar is too low.') }}
     {% call mode_card('coolbot', 'CoolBot setpoints', 'Off leaves temperature control with CoolBot. Auto adjusts its setpoint based on solar and grid carbon.') %}
         {% if state.coolbot == 'auto' %}
         <p class="muted" id="coolbot-rule">Auto uses the Clean energy target when solar reaches 500 W or grid carbon is below 1,400 lb CO₂/MWh. Set it at or below the Otherwise target.</p>

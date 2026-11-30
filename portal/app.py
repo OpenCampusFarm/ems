@@ -26,6 +26,7 @@ from process_control import restart_program, service_info, service_status
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.append(str(Path(__file__).resolve().parents[1] / "core"))
+from core.ev_current_policy import EV_STAGED_AMPS
 from fan_runtime import read_auto_fan_status
 from outdoor_monitor import OutdoorMonitor
 from power_flow import (
@@ -229,7 +230,8 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                                state=state, modes=MODES, demo=demo, manual_open=manual_open,
                                fan_status=fan_auto_status() if not current_only and state and state["fan"] == "auto" else None,
                                coolbot_min=COOLBOT_MIN_F, coolbot_max=COOLBOT_MAX_F,
-                               ev_min=EV_MIN_A, ev_max=EV_MAX_A, charger_amps=charger_amps,
+                               ev_min=EV_MIN_A, ev_max=EV_MAX_A, staged_amps=EV_STAGED_AMPS,
+                               charger_amps=charger_amps,
                                csrf=csrf_token(), message=message, error=None if current_only else error,
                                current_error=error if current_only else None)
 
