@@ -5,8 +5,8 @@ Flask and HTMX console for monitoring and controlling the Campus Farm EMS.
 ## Controls
 
 - **Fan** selects Off, On, or Auto. In Auto, the badge shows the current relay state.
-- **Charging policy** selects Binary, Staged, or Manual. In Manual, release the slider to request 6–48 A or choose 0 A to pause. Select Binary or Staged to resume automatic charging.
-- **CoolBot setpoints** selects Off or Auto. Off leaves the current setpoint under CoolBot control. Auto uses the saved Clean energy and Otherwise targets. [Core decision logic](../core/README.md#decision-logic)
+- **Charging policy** selects Binary, Staged, or Manual. Selecting Manual requests 48 A. Use the slider to request 6–48 A or select Pause charging. Select Binary or Staged to resume automatic charging.
+- **CoolBot setpoints** selects Manual or Auto. Manual uses the setpoint you set on CoolBot. Auto uses the saved Clean energy and Otherwise targets. [Core decision logic](../core/README.md#decision-logic)
 
 Settings live in `system.db`. The defaults are Fan Auto, CoolBot Auto, and Staged charging. Charts read up to 3,650 days of history from `telemetry.db`.
 

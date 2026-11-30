@@ -1,5 +1,5 @@
 {% macro mode_card(target, title, description=none) %}
-    {% set manual_selected = target == 'charging_policy' and (manual_open or state.ev_manual_amps is not none) %}
+    {% set manual_selected = target == 'charging_policy' and state.ev_manual_amps is not none %}
     <section class="panel control-panel" aria-labelledby="{{ target }}-title">
         <div class="panel-heading">
             <h3 id="{{ target }}-title">{{ title }}</h3>
@@ -9,7 +9,7 @@
             {% elif manual_selected %}
             <span class="badge">Manual</span>
             {% elif target == 'coolbot' %}
-            <span class="badge">{{ state.coolbot | title }}</span>
+            <span class="badge">{{ mode_label(target, state.coolbot) }}</span>
             {% else %}
             <span class="badge">Requested · {{ state[target] | title }}</span>
             {% endif %}
@@ -38,7 +38,7 @@
                     {% endif %}
                     {% for mode in modes[target] %}
                     <button name="mode" value="{{ mode }}" type="submit"
-                            aria-pressed="{{ 'true' if state[target] == mode and not manual_selected else 'false' }}">{{ mode | title }}</button>
+                            aria-pressed="{{ 'true' if state[target] == mode and not manual_selected else 'false' }}">{{ mode_label(target, mode) }}</button>
                     {% endfor %}
                 </div>
                 {% if state[target ~ '_pending'] %}
@@ -57,8 +57,8 @@
 {% if state %}
 <div class="control-grid">
     {% set staged_levels = (staged_amps[:-1] | join(', ')) ~ ', and ' ~ staged_amps[-1] %}
-    {{ mode_card('charging_policy', 'EV charging policy', 'Binary requests 12 A. Staged selects from ' ~ staged_levels ~ ' A. Both pause when estimated surplus solar is too low.') }}
-    {% call mode_card('coolbot', 'CoolBot setpoints', 'Off leaves temperature control with CoolBot. Auto adjusts its setpoint based on solar and grid carbon.') %}
+    {{ mode_card('charging_policy', 'EV charging policy', 'Manual requests ' ~ ev_max ~ ' A when selected. Binary requests 12 A. Staged selects from ' ~ staged_levels ~ ' A. Binary and Staged pause when estimated surplus solar is too low.') }}
+    {% call mode_card('coolbot', 'CoolBot setpoints', 'Manual uses the setpoint you set on CoolBot. Auto adjusts it based on solar and grid carbon.') %}
         {% if state.coolbot == 'auto' %}
         <p class="muted" id="coolbot-rule">Auto uses the Clean energy target when solar reaches 500 W or grid carbon is below 1,400 lb CO₂/MWh. Set it at or below the Otherwise target.</p>
         <form method="post" action="{{ url_for('set_coolbot_targets') }}"

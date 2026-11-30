@@ -47,6 +47,10 @@ log = logging.getLogger(__name__)
 CONTROL_LABELS = {"fan": "Fan mode", "charging_policy": "Charging policy", "coolbot": "CoolBot mode"}
 
 
+def control_mode_label(target, mode):
+    return "Manual" if (target, mode) == ("coolbot", "off") else mode.title()
+
+
 def diagnostic_field(key):
     name, _, register = key.rpartition("/")
     label, _, unit = name[:-1].rpartition("(") if name.endswith(")") else (name, "", "")
@@ -210,33 +214,23 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             return "Auto · Status unavailable"
         return "Auto · On" if on else "Auto · Off"
 
-    def controller_cards(message=None, error=None, *, manual_open=False, current_only=False):
+    def controller_cards(message=None, error=None, *, current_only=False):
         try:
             state = read_state(database)
         except (OSError, ValueError, SQLAlchemyError):
             log.exception("[Portal] Unable to read controller settings")
             state = None
             error = "Controller settings are unavailable. Check system.db."
-        charger_amps = None
-        if manual_open and state and not error:
-            if demo:
-                saved_amps = state["ev_manual_amps"]
-                charger_amps = 20 if saved_amps is None else saved_amps
-            else:
-                charger_amps = get_requested_current()
-                if charger_amps and not EV_MIN_A <= charger_amps <= EV_MAX_A:
-                    charger_amps = None
         return render_template("ev_current.html" if current_only else "controls.html",
-                               state=state, modes=MODES, demo=demo, manual_open=manual_open,
+                               state=state, modes=MODES, demo=demo, mode_label=control_mode_label,
                                fan_status=fan_auto_status() if not current_only and state and state["fan"] == "auto" else None,
                                coolbot_min=COOLBOT_MIN_F, coolbot_max=COOLBOT_MAX_F,
                                ev_min=EV_MIN_A, ev_max=EV_MAX_A, staged_amps=EV_STAGED_AMPS,
-                               charger_amps=charger_amps,
                                csrf=csrf_token(), message=message, error=None if current_only else error,
                                current_error=error if current_only else None)
 
-    def controls_response(message=None, error=None, *, manual_open=False):
-        cards = controller_cards(message, error, manual_open=manual_open)
+    def controls_response(message=None, error=None):
+        cards = controller_cards(message, error)
         if request.headers.get("HX-Request") == "true":
             return cards
         return render_template("index.html", controls=cards, monitoring=monitoring(),
@@ -270,12 +264,15 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         mode = request.form.get("mode")
         if target == "charging_policy" and mode == "manual":
             verify_csrf()
-            return controls_response(manual_open=True)
+            error = request_ev_current(EV_MAX_A)
+            if error:
+                return controls_response(error=error)
+            return controls_response(message=f"Manual charging requested at {EV_MAX_A} A.")
         if target not in MODES or mode not in MODES[target]:
             abort(400)
         verify_csrf()
         label = CONTROL_LABELS[target]
-        display_mode = mode.title()
+        display_mode = control_mode_label(target, mode)
 
         try:
             with database.with_name(database.name + ".lock").open("a") as lock_file:
@@ -300,21 +297,8 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             return controls_response(message="CoolBot Auto selected. The EMS uses your targets on its next cycle.")
         return controls_response(message=f"{label} applied: {display_mode}.")
 
-    @app.post("/charging/current")
-    def set_ev_current():
-        verify_csrf()
-        error = None
+    def request_ev_current(amps):
         try:
-            mode = request.form.get("mode")
-            if mode == "pause":
-                amps = 0
-            elif mode == "minimum":
-                amps = EV_MIN_A
-            else:
-                try:
-                    amps = int(request.form.get("amps", ""))
-                except ValueError:
-                    raise ValueError(f"Choose a current between {EV_MIN_A} and {EV_MAX_A} A.") from None
             with database.with_name(database.name + ".lock").open("a") as lock_file:
                 fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 with ev_control_lock(database):
@@ -327,15 +311,32 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                                 set_charging(amps > 0, amps)
             log.info("[Portal] Manual EV charging requested %d A", amps)
         except BlockingIOError:
-            error = "A mode change is in progress. Try again shortly."
+            return "A mode change is in progress. Try again shortly."
         except (requests.RequestException, OSError, SQLAlchemyError):
             log.exception("[Portal] Could not confirm manual EV current")
-            error = "Could not confirm the charging current. Check OpenEVSE and try again."
+            return "Could not confirm the charging current. Check OpenEVSE and try again."
         except ValueError as exc:
-            error = str(exc)
+            return str(exc)
+        return None
+
+    @app.post("/charging/current")
+    def set_ev_current():
+        verify_csrf()
+        mode = request.form.get("mode")
+        if mode == "pause":
+            error = request_ev_current(0)
+        elif mode == "minimum":
+            error = request_ev_current(EV_MIN_A)
+        else:
+            try:
+                amps = int(request.form.get("amps", ""))
+            except ValueError:
+                error = f"Choose a current between {EV_MIN_A} and {EV_MAX_A} A."
+            else:
+                error = request_ev_current(amps)
         if request.headers.get("HX-Request") == "true":
             return controller_cards(error=error, current_only=True)
-        return controls_response(error=error, manual_open=True)
+        return controls_response(error=error)
 
     def read_chart(range_key, view, now, *, metric=None, meter_cache=None):
         legacy_path = None if demo else legacy
