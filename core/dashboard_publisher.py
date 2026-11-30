@@ -50,7 +50,9 @@ from dashboard_telemetry import build_sample
 from fan_runtime import read_auto_fan_reading
 from outdoor_temperature import read_outdoor_temp
 from system_state import read_state
-from telemetry_store import TELEMETRY_DB, numeric, read_coolbot_setpoint, record_equipment_carbon
+from telemetry_store import (
+    TELEMETRY_DB, backfill_battery_night_history, numeric, read_coolbot_setpoint, record_equipment_carbon,
+)
 
 load_dotenv(Path(__file__).parent / ".env")
 
@@ -85,6 +87,7 @@ FARM_LATITUDE = 42.2995           # Campus Farm, Matthaei Botanical Gardens
 FARM_LONGITUDE = -83.6635
 FARM_OBSERVER = Observer(latitude=FARM_LATITUDE, longitude=FARM_LONGITUDE)
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+BATTERY_BACKFILL_START = datetime(2026, 11, 27, tzinfo=FARM_TIME).timestamp()
 
 
 @lru_cache(maxsize=4)
@@ -205,7 +208,21 @@ class CarbonPublisher:
         self.outdoor_f: float | None = None
         self.outdoor_time = 0.0
         self.ev_plugged = True     # truck is plugged in most of the week; kept if OpenEVSE can't be reached
+        self.battery_history_backfilled = False
         self._reset_pending()
+
+    def backfill_battery_history(self):
+        if self.battery_history_backfilled:
+            return
+        try:
+            restored = backfill_battery_night_history(
+                BATTERY_BACKFILL_START, time.time(), is_farm_night, estimate_battery_purchase_avoided_lb,
+            )
+        except (OSError, SQLAlchemyError) as exc:
+            log.warning("[Carbon] Could not backfill battery CO₂ since Nov 27: %s", exc)
+            return
+        self.battery_history_backfilled = True
+        log.info("[Carbon] Backfilled %d nighttime battery CO₂ estimates since Nov 27", restored)
 
     def _reset_pending(self) -> None:
         self.pending = {"minutes": 0, "grid_buy_kwh": 0.0, "moer_minutes": 0.0,
@@ -383,6 +400,8 @@ def main() -> None:
     cycle_minutes = max(1, round(PUBLISH_INTERVAL / 60))   # each reading stands for this many minutes
     while True:
         try:
+            if carbon is not None:
+                carbon.backfill_battery_history()
             flow = fetch_plant_data(preserve_missing=True)
             if flow is None:
                 log.warning("[SolArk] No flow data available — skipping publish")
