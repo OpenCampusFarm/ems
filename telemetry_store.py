@@ -5,7 +5,6 @@ import logging
 import os
 import time
 from contextlib import contextmanager
-from itertools import pairwise
 from math import isfinite
 from pathlib import Path
 
@@ -201,45 +200,6 @@ def _equipment_carbon_values(samples, cutoff):
             estimates = (fan_lb, ev_lb, *optional_estimates)
             estimates += (None,) * (6 - len(estimates))
             yield (stamp, minutes, *(value if numeric(value) else None for value in estimates))
-
-
-def backfill_battery_night_history(start, end, is_night, estimate, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY):
-    """Fill uncovered nighttime intervals using previously recorded Sol-Ark power and MOER."""
-    cutoff = end - RETENTION_DAYS * DAY
-    with sqlite_engine(path, timeout=SQLITE_TIMEOUT).begin() as db:
-        _begin_write(db, legacy, cutoff)
-        covered = db.exec_driver_sql(
-            """SELECT ts - minutes * 60, ts FROM equipment_carbon_samples
-               WHERE ts > ? AND ts <= ? AND battery_night_avoided_lb IS NOT NULL""",
-            (start, end),
-        ).all()
-        readings = db.exec_driver_sql(
-            """SELECT ts, battery_w, solark_grid_w, moer FROM samples
-               WHERE ts BETWEEN ? AND ? ORDER BY ts""",
-            (start, end),
-        ).all()
-        estimates = []
-        for (previous, *previous_values), (stamp, *values) in pairwise(readings):
-            minutes = (stamp - previous) / 60
-            if not 1 <= minutes <= 12 or not all(numeric(value) for value in (*previous_values, *values)):
-                continue
-            if not (is_night(previous) and is_night(stamp)):
-                continue
-            if any(started < stamp and previous < ended for started, ended in covered):
-                continue
-            avoided = estimate(*values, minutes)
-            if avoided is not None:
-                estimates.append((stamp, minutes, avoided))
-        if not estimates:
-            return 0
-        return db.exec_driver_sql(
-            """INSERT INTO equipment_carbon_samples (ts, minutes, battery_night_avoided_lb)
-               VALUES (?, ?, ?)
-               ON CONFLICT(ts) DO UPDATE SET battery_night_avoided_lb = excluded.battery_night_avoided_lb
-               WHERE equipment_carbon_samples.battery_night_avoided_lb IS NULL
-                 AND equipment_carbon_samples.minutes = excluded.minutes""",
-            estimates,
-        ).rowcount
 
 
 def record_equipment_carbon(samples, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY, *, now=None):
