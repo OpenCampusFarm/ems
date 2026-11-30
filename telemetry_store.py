@@ -77,7 +77,8 @@ CREATE TABLE IF NOT EXISTS equipment_carbon_samples (
     ev_avoided_lb REAL,
     coolbot_avoided_lb REAL,
     battery_net_avoided_lb REAL,
-    battery_import_avoided_lb REAL
+    battery_import_avoided_lb REAL,
+    battery_night_avoided_lb REAL
 ) WITHOUT ROWID
 """
 SAMPLE_FIELDS = ("ts", *NUMERIC_FIELDS, *TEXT_FIELDS)
@@ -160,8 +161,10 @@ def _begin_write(db, legacy, cutoff):
     if 9 <= version < 11:
         db.exec_driver_sql("ALTER TABLE equipment_carbon_samples ADD COLUMN battery_net_avoided_lb REAL")
         db.exec_driver_sql("ALTER TABLE equipment_carbon_samples ADD COLUMN battery_import_avoided_lb REAL")
-    if version < 11:
-        db.exec_driver_sql("PRAGMA user_version=11")
+    if 9 <= version < 12:
+        db.exec_driver_sql("ALTER TABLE equipment_carbon_samples ADD COLUMN battery_night_avoided_lb REAL")
+    if version < 12:
+        db.exec_driver_sql("PRAGMA user_version=12")
 
 
 def record_samples(samples, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY, *, now=None, egauge_snapshots=()):
@@ -195,20 +198,41 @@ def _equipment_carbon_values(samples, cutoff):
     for stamp, minutes, fan_lb, ev_lb, *optional_estimates in samples:
         if numeric(stamp) and stamp >= cutoff:
             estimates = (fan_lb, ev_lb, *optional_estimates)
-            estimates += (None,) * (5 - len(estimates))
+            estimates += (None,) * (6 - len(estimates))
             yield (stamp, minutes, *(value if numeric(value) else None for value in estimates))
 
 
-def record_equipment_carbon(samples, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY, *, now=None):
-    """Save interval end, minutes, fan, EV, and optional CoolBot, battery net, and battery import savings in lb."""
+def _restore_battery_night_history(db, cutoff, is_night):
+    # For older samples a positive net value identifies discharge. The purchase
+    # estimate excludes any power delivered as export.
+    candidates = db.exec_driver_sql(
+        """SELECT ts, battery_import_avoided_lb FROM equipment_carbon_samples
+           WHERE ts >= ? AND battery_night_avoided_lb IS NULL
+             AND battery_net_avoided_lb > 0 AND battery_import_avoided_lb >= 0
+           ORDER BY ts""",
+        (cutoff,),
+    ).all()
+    _execute_many(
+        db,
+        "UPDATE equipment_carbon_samples SET battery_night_avoided_lb = ? WHERE ts = ?",
+        ((avoided_lb, stamp) for stamp, avoided_lb in candidates if is_night(stamp)),
+    )
+
+
+def record_equipment_carbon(samples, path=TELEMETRY_DB, legacy=LEGACY_TELEMETRY, *, now=None,
+                            restore_night_history=None):
+    """Save interval end, minutes, then fan, EV, CoolBot, and battery net, import, and night savings in lb."""
     cutoff = (time.time() if now is None else now) - RETENTION_DAYS * DAY
     with sqlite_engine(path, timeout=SQLITE_TIMEOUT).begin() as db:
         _begin_write(db, legacy, cutoff)
+        if restore_night_history is not None:
+            _restore_battery_night_history(db, cutoff, restore_night_history)
         _execute_many(
             db,
             """INSERT OR REPLACE INTO equipment_carbon_samples
                (ts, minutes, fan_avoided_lb, ev_avoided_lb, coolbot_avoided_lb,
-                battery_net_avoided_lb, battery_import_avoided_lb) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                battery_net_avoided_lb, battery_import_avoided_lb, battery_night_avoided_lb)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             _equipment_carbon_values(samples, cutoff),
         )
         db.exec_driver_sql("DELETE FROM equipment_carbon_samples WHERE ts < ?", (cutoff,))
@@ -383,10 +407,11 @@ def _carbon_chart_fields(version):
             "coolbot": "coolbot_avoided_lb" if version >= 10 else "NULL",
             "battery_net": "battery_net_avoided_lb" if version >= 11 else "NULL",
             "battery_import": "battery_import_avoided_lb" if version >= 11 else "NULL",
+            "battery_night": "battery_night_avoided_lb" if version >= 12 else "NULL",
         }
     return "carbon_samples", {
         "fan": "fan_avoided_lb", "ev": "NULL", "coolbot": "NULL",
-        "battery_net": "NULL", "battery_import": "NULL",
+        "battery_net": "NULL", "battery_import": "NULL", "battery_night": "NULL",
     }
 
 

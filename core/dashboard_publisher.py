@@ -24,22 +24,26 @@ import logging
 import sys
 import os
 import time
+from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
 import requests
+from astral import Observer
+from astral.sun import daylight
 from dotenv import load_dotenv
 from sqlalchemy.exc import SQLAlchemyError
 
 from carbon_live import (
-    STATE_FILE, CarbonTracker, co2_lb, estimate_battery_avoided_lb, estimate_coolbot_avoided_lb,
+    STATE_FILE, CarbonTracker, co2_lb, estimate_battery_purchase_avoided_lb, estimate_coolbot_avoided_lb,
     estimate_fan_avoided_lb,
 )
 from Loads.openevse import get_status as get_ev_status
 from ev_current_policy import excess_pv_watts
 from simulation_ems import INVERTER_PV_LOSS
 from watttime_client import get_grid_moer
-from solArk_inverter import fetch_plant_data
+from solArk_inverter import FARM_TIME, fetch_plant_data
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dashboard_telemetry import build_sample
@@ -79,7 +83,19 @@ OUTDOOR_MAX_AGE_SECONDS = 3 * 3600
 
 FARM_LATITUDE = 42.2995           # Campus Farm, Matthaei Botanical Gardens
 FARM_LONGITUDE = -83.6635
+FARM_OBSERVER = Observer(latitude=FARM_LATITUDE, longitude=FARM_LONGITUDE)
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+
+
+@lru_cache(maxsize=4)
+def farm_daylight(day):
+    return daylight(FARM_OBSERVER, date=day, tzinfo=FARM_TIME)
+
+
+def is_farm_night(stamp):
+    local_time = datetime.fromtimestamp(stamp, FARM_TIME)
+    sunrise, sunset = farm_daylight(local_time.date())
+    return local_time < sunrise or local_time >= sunset
 
 
 def signed_grid_watts(flow: dict) -> float:
@@ -189,6 +205,7 @@ class CarbonPublisher:
         self.outdoor_f: float | None = None
         self.outdoor_time = 0.0
         self.ev_plugged = True     # truck is plugged in most of the week; kept if OpenEVSE can't be reached
+        self.battery_history_restored = False
         self._reset_pending()
 
     def _reset_pending(self) -> None:
@@ -265,15 +282,19 @@ class CarbonPublisher:
         except (OSError, SQLAlchemyError, ValueError) as exc:
             log.warning("[Carbon] Could not estimate CoolBot savings: %s", exc)
             coolbot_avoided = None
-        battery_net, battery_import = estimate_battery_avoided_lb(
-            sample["battery_w"], sample["solark_grid_w"], self.moer_lb_per_mwh, minutes,
+        battery_night = (
+            estimate_battery_purchase_avoided_lb(
+                sample["battery_w"], sample["solark_grid_w"], self.moer_lb_per_mwh, minutes,
+            )
+            if is_farm_night(stamp) else None
         )
         try:
             record_equipment_carbon((
                 (stamp, minutes, self._fan_avoided_lb(fan_reading, grid, minutes),
                  estimate_ev_avoided_lb(sample, ev_status, self.moer_lb_per_mwh, minutes),
-                 coolbot_avoided, battery_net, battery_import),
-            ))
+                 coolbot_avoided, None, None, battery_night),
+            ), restore_night_history=None if self.battery_history_restored else is_farm_night)
+            self.battery_history_restored = True
         except (OSError, SQLAlchemyError) as exc:
             log.warning("[Carbon] Could not save Portal telemetry: %s", exc)
         if self.publish_drupal:

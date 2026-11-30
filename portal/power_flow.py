@@ -60,12 +60,8 @@ CARBON_VIEW = ChartView("Estimated CO₂ avoided", "lb/h", 0.5, 3, {
     "fan_avoided": "Ventilation fans",
     "ev_avoided": "EV charging",
     "coolbot_avoided": "CoolBot automation",
-    "battery_net_avoided": "Stationary battery (net)",
+    "battery_night_avoided": "Stationary battery (night discharge)",
 })
-CARBON_SUMMARY_SERIES = {
-    **CARBON_VIEW.series,
-    "battery_import_avoided": "Stationary battery (purchases only)",
-}
 
 
 PERIODS = {

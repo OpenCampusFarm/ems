@@ -147,7 +147,7 @@ h3 { font-size: 1.08rem; }
 .ev_avoided { --accent: var(--carbon); }
 .fan_avoided { --accent: var(--teal); }
 .coolbot_avoided { --accent: var(--pv); }
-.battery_net_avoided { --accent: var(--grid); }
+.battery_night_avoided { --accent: var(--grid); }
 .chart, .control-panel { padding: 16px; min-width: 0; }
 .panel-heading, .chart-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px 14px; }
 .chart .muted { font-size: .875rem; }

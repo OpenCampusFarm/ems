@@ -56,13 +56,15 @@ def sample_pi():
 
 
 def _carbon_sample(now, offset):
-    battery_net = 0.04 * math.sin(offset / 2500)
+    stamp = now - offset
+    hour = datetime.fromtimestamp(stamp, FARM_TIME).hour
+    battery_night = 0.04 * max(0.0, math.sin(offset / 2500)) if hour < 7 or hour >= 18 else None
     return (
-        now - offset, 5,
+        stamp, 5,
         0.015 * max(0, math.sin(offset / 7900)),
         0.1 * max(0, math.sin(offset / 11000)),
         0.008 * max(0, math.sin(offset / 6800)) if offset < 5 * DAY else None,
-        battery_net, max(0.0, battery_net),
+        None, None, battery_night,
     )
 
 
