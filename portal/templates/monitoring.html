@@ -19,8 +19,8 @@
     </div>
 </div>
 {% endmacro %}
-{% macro csv_download(chart, label, view=none, metric=none) %}
-<a class="csv-download" href="{{ url_for('download_csv', chart=chart, range=ranges[chart], view=view, metric=metric) }}"
+{% macro csv_download(chart, label, view=none) %}
+<a class="csv-download" href="{{ url_for('download_csv', chart=chart, range=ranges[chart], view=view) }}"
    aria-label="Download CSV for {{ label }}" download>Download CSV</a>
 {% endmacro %}
 {% macro range_picker(chart, label) %}
@@ -151,34 +151,16 @@
             {{ meter_card('battery_soc', 'Stationary battery charge', latest.get('battery_soc'), '%') }}
         </div>
         {% call chart_panel(solark, solark_view, 'solark', 'solark-chart-viewport',
-                           csv_download('solark', 'Sol-Ark', selected_view, selected_metric if selected_view == 'diagnostics' else none),
+                           csv_download('solark', 'Sol-Ark', selected_view),
                            'Negative grid power = export. Negative battery power = charging.' if selected_view == 'power' else none) %}
             <nav class="periods" aria-label="Sol-Ark chart reading">
-                {% for key, label in [('power', 'Power'), ('charge', 'Battery charge'), ('diagnostics', 'Diagnostics')] %}
+                {% for key, label in [('power', 'Power'), ('charge', 'Battery charge')] %}
                 <a id="solark-view-{{ key }}" href="{{ chart_url('index', view=key) }}"
                    hx-get="{{ chart_url('monitoring', view=key) }}" hx-target="#monitoring"
                    hx-swap="outerHTML" hx-sync="#monitoring:replace" hx-replace-url="{{ chart_url('index', view=key) }}"
                    {% if key == selected_view %}aria-current="true"{% endif %}>{{ label }}</a>
                 {% endfor %}
             </nav>
-            {% if selected_view == 'diagnostics' and measurable %}
-            <form class="diagnostic-picker" method="get" action="{{ url_for('index') }}"
-                  hx-get="{{ url_for('monitoring') }}" hx-target="#monitoring" hx-swap="outerHTML" hx-sync="#monitoring:replace">
-                {% for name, value in range_params.items() %}
-                <input type="hidden" name="{{ name }}" value="{{ value }}">
-                {% endfor %}
-                <input type="hidden" name="view" value="diagnostics">
-                <input type="hidden" name="metric_form" value="1">
-                <label for="diagnostic-metric">Inverter reading</label>
-                <select id="diagnostic-metric" name="metric">
-                    {% for key in measurable %}
-                    {% set label, unit, register = fields[key] %}
-                    <option value="{{ key }}"{% if key == selected_metric %} selected{% endif %}>{{ label }} ({{ unit }}) · {{ register }}</option>
-                    {% endfor %}
-                </select>
-                <button class="primary" type="submit">Plot</button>
-            </form>
-            {% endif %}
         {% endcall %}
         <details id="solark-diagnostics" class="panel diagnostics-list">
             <summary>All inverter readings{% if diagnostics_time %} <span class="muted">· {{ diagnostics_time }} ET</span>{% endif %}</summary>

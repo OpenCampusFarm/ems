@@ -30,7 +30,7 @@ from core.ev_current_policy import EV_STAGED_AMPS
 from fan_runtime import read_auto_fan_status
 from outdoor_monitor import OutdoorMonitor
 from power_flow import (
-    CARBON_VIEW, DEFAULT_PERIOD, EGAUGE_VIEW, FARM_TIME, GAP, OVERVIEW_VIEW, PERIODS, SOLARK_VIEWS, ChartView,
+    CARBON_VIEW, DEFAULT_PERIOD, EGAUGE_VIEW, FARM_TIME, GAP, OVERVIEW_VIEW, PERIODS, SOLARK_VIEWS,
     build_chart, chart_buckets, max_history_period,
 )
 from system_state import (
@@ -40,7 +40,7 @@ from system_state import (
 from telemetry_store import (
     LEGACY_TELEMETRY, TELEMETRY_DB, numeric, read_dashboard, read_egauge_snapshots,
     read_equipment_carbon, read_equipment_carbon_start, read_power_history_start,
-    read_solark_history, read_solark_history_start, read_solark_workdata,
+    read_solark_workdata,
 )
 
 log = logging.getLogger(__name__)
@@ -57,23 +57,8 @@ def diagnostic_field(key):
     return label, unit, register
 
 
-def diagnostics_selection(diagnostics):
-    measurable = [key for key, value in diagnostics.items() if numeric(value)]
-    chosen = request.args.get("metric", "BatteryVolt(V)/183")
-    if chosen not in measurable:
-        chosen = next(iter(measurable), None)
-    return measurable, chosen
-
-
-def diagnostics_view(metric):
-    label, unit, _ = diagnostic_field(metric) if metric else ("Inverter diagnostics", "", "")
-    return ChartView(label, unit, 0.01, 3, {"reading": label}, include_zero=False)
-
-
 def chart_csv(rows, period, view):
     columns = [(key, f"{label} ({view.unit})" if view.unit else label) for key, label in view.series.items()]
-    if "reading" in view.series:
-        columns[0] = ("reading", f"Sol-Ark reading: {columns[0][1]}")
     if view is CARBON_VIEW:
         columns.extend((f"{key}_lb", f"{label} (lb)") for key, label in view.series.items())
 
@@ -338,14 +323,12 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             return controller_cards(error=error, current_only=True)
         return controls_response(error=error)
 
-    def read_chart(range_key, view, now, *, metric=None, meter_cache=None):
+    def read_chart(range_key, view, now, *, meter_cache=None):
         legacy_path = None if demo else legacy
         period = PERIODS[range_key]
         if range_key == "max":
             if view is CARBON_VIEW:
                 first = read_equipment_carbon_start(telemetry, now)
-            elif metric:
-                first = read_solark_history_start(telemetry, metric, now)
             else:
                 first = read_power_history_start(telemetry, legacy_path, now, view.series)
             period = max_history_period(first, now)
@@ -353,8 +336,6 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         buckets = chart_buckets(start, now, period.bucket)
         if view is CARBON_VIEW:
             return period, read_equipment_carbon(telemetry, start, now, buckets), {}
-        if metric:
-            return period, read_solark_history(telemetry, metric, start, now, buckets), {}
         if meter_cache is None:
             meter_cache = {}
         if period not in meter_cache:
@@ -364,7 +345,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
 
     def selected_solark_view():
         view = request.args.get("view", "power")
-        return view if view in (*SOLARK_VIEWS, "diagnostics") else "power"
+        return view if view in SOLARK_VIEWS else "power"
 
     @app.get("/monitoring/<chart>.csv")
     def download_csv(chart):
@@ -373,16 +354,9 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             abort(400, "Unknown chart time range.")
         now = time.time()
         view_key = selected_solark_view() if chart == "solark" else None
-        metric = None
         try:
             if view_key is not None:
-                name = f"solark-{view_key}"
-                if view_key == "diagnostics":
-                    _, diagnostics = read_solark_workdata(telemetry, now)
-                    _, metric = diagnostics_selection(diagnostics)
-                    view = diagnostics_view(metric)
-                else:
-                    view = SOLARK_VIEWS[view_key]
+                name, view = f"solark-{view_key}", SOLARK_VIEWS[view_key]
             else:
                 exports = {
                     "overview": ("farm-overview", OVERVIEW_VIEW),
@@ -392,10 +366,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                 if chart not in exports:
                     abort(404)
                 name, view = exports[chart]
-            if view_key == "diagnostics" and metric is None:
-                period, rows = PERIODS[range_key], []
-            else:
-                period, rows, _ = read_chart(range_key, view, now, metric=metric)
+            period, rows, _ = read_chart(range_key, view, now)
         except (OSError, SQLAlchemyError, ValueError):
             log.exception("[Portal] Could not export %s chart", chart)
             abort(503, "Telemetry is temporarily unavailable.")
@@ -414,16 +385,14 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             selected = request.args.get(f"{chart}_range", shared_range)
             ranges[chart] = selected if selected in PERIODS else shared_range
         selected_view = selected_solark_view()
-        solark_view = SOLARK_VIEWS.get(selected_view, SOLARK_VIEWS["power"])
+        solark_view = SOLARK_VIEWS[selected_view]
         now = time.time()
         chart_periods = {chart: PERIODS[key] for chart, key in ranges.items()}
         unavailable = False
         latest = {}
         meter_rows = {}
         meter_cache = {}
-        meter_views = {"overview": OVERVIEW_VIEW, "egauge": EGAUGE_VIEW}
-        if selected_view != "diagnostics":
-            meter_views["solark"] = solark_view
+        meter_views = {"overview": OVERVIEW_VIEW, "egauge": EGAUGE_VIEW, "solark": solark_view}
         for chart, view in meter_views.items():
             try:
                 chart_periods[chart], meter_rows[chart], sample = read_chart(
@@ -459,17 +428,6 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         except (OSError, SQLAlchemyError, ValueError):
             log.exception("[Portal] Could not read eGauge details")
         fields = {key: diagnostic_field(key) for key in diagnostics}
-        measurable, chosen = diagnostics_selection(diagnostics)
-        solark_rows = meter_rows.get("solark", [])
-        if selected_view == "diagnostics":
-            solark_view = diagnostics_view(chosen)
-            if chosen:
-                try:
-                    chart_periods["solark"], solark_rows, _ = read_chart(
-                        ranges["solark"], solark_view, now, metric=chosen,
-                    )
-                except (OSError, SQLAlchemyError, ValueError):
-                    log.exception("[Portal] Could not read historical Sol-Ark diagnostics")
         status = json.loads(latest.get("solark_status") or "{}")
         coolbot = read_coolbot() if read_coolbot else None
         coolbot_room_read = (
@@ -484,8 +442,8 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         coolbot_online = None
         if coolbot and coolbot.status_ts is not None and now - coolbot.status_ts <= STALE_SECONDS:
             coolbot_online = coolbot.hw_online
-        range_params = {f"{chart}_range": key for chart, key in ranges.items()}
-        query = {**range_params, "view": selected_view, "metric": chosen}
+        query = {f"{chart}_range": key for chart, key in ranges.items()}
+        query["view"] = selected_view
 
         def chart_url(endpoint, **changes):
             return url_for(endpoint, **{**query, **changes})
@@ -493,22 +451,22 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         def range_url(endpoint, chart, key):
             return chart_url(endpoint, **{f"{chart}_range": key})
 
-        html = render_template(
+        return render_template(
             "monitoring.html", latest=latest,
             overview=build_chart(meter_rows["overview"], now, chart_periods["overview"], OVERVIEW_VIEW),
             overview_view=OVERVIEW_VIEW,
-            solark=build_chart(solark_rows, now, chart_periods["solark"], solark_view), solark_view=solark_view,
+            solark=build_chart(meter_rows["solark"], now, chart_periods["solark"], solark_view), solark_view=solark_view,
             egauge=build_chart(meter_rows["egauge"], now, chart_periods["egauge"], EGAUGE_VIEW),
             egauge_view=EGAUGE_VIEW, egauge_details=egauge_details,
             carbon=build_chart(carbon_rows, now, chart_periods["carbon"], CARBON_VIEW), carbon_view=CARBON_VIEW,
             carbon_totals=carbon_totals,
-            selected_view=selected_view, selected_metric=chosen, diagnostics=diagnostics,
+            selected_view=selected_view, diagnostics=diagnostics,
             solark_power_series=SOLARK_VIEWS["power"].series,
-            fields=fields, measurable=measurable, solark_status=status,
+            fields=fields, solark_status=status,
             diagnostics_time=(datetime.fromtimestamp(diagnostics_time, FARM_TIME).strftime("%b %d, %H:%M")
                               if diagnostics_time is not None else None),
             periods=PERIODS, ranges=ranges, chart_periods=chart_periods, unavailable=unavailable,
-            chart_url=chart_url, range_url=range_url, range_params=range_params,
+            chart_url=chart_url, range_url=range_url,
             last_sample=datetime.fromtimestamp(latest["ts"], FARM_TIME).strftime("%b %d, %H:%M")
             if latest else None,
             stale=bool(latest and now - latest["ts"] > GAP),
@@ -520,10 +478,6 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             fan_service="Preview" if demo else service_status("fan"),
             numeric=numeric,
         )
-        if (request.endpoint == "monitoring" and request.args.get("metric_form")
-                and request.headers.get("HX-Request") == "true"):
-            return html, {"HX-Replace-Url": chart_url("index")}
-        return html
     log.info("[Portal] Initialized in %s mode", "demo" if demo else "production")
     return app
 
