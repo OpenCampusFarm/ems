@@ -14,6 +14,8 @@ WEATHER_RETRY_SECONDS = 60
 class OutdoorReading(NamedTuple):
     temp_f: float
     estimated: bool
+    ts: float
+    cached: bool = False
 
 
 class OutdoorMonitor:
@@ -36,12 +38,15 @@ class OutdoorMonitor:
     def _refresh(self):
         temp_f = read_outdoor_temp()
         if temp_f is not None:
-            self._reading = OutdoorReading(temp_f, False)
+            self._reading = OutdoorReading(temp_f, False, time.time())
             return
 
         if time.monotonic() >= self._next_weather_poll:
             temp_f = get_outdoor_temp_api()
-            self._weather = OutdoorReading(temp_f, True) if temp_f is not None else None
+            self._weather = OutdoorReading(temp_f, True, time.time()) if temp_f is not None else None
             interval = WEATHER_REFRESH_SECONDS if self._weather else WEATHER_RETRY_SECONDS
             self._next_weather_poll = time.monotonic() + interval
-        self._reading = self._weather
+        if self._weather is not None:
+            self._reading = self._weather
+        elif self._reading is not None:
+            self._reading = self._reading._replace(cached=True)

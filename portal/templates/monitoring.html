@@ -87,7 +87,12 @@
         <div>
             <strong>Outdoor temperature</strong>
             <span>{% if outdoor %}{{ '%.1f' | format(outdoor.temp_f) }} °F{% else %}Unavailable{% endif %}</span>
-            {% if outdoor and outdoor.estimated %}<span class="muted">Open-Meteo estimate</span>{% endif %}
+            {% if outdoor %}
+            {% if outdoor.estimated %}<span class="service-detail muted">Open-Meteo estimate</span>{% endif %}
+            <span class="service-detail muted">{{ 'Cached · ' if outdoor.cached else '' }}Last read
+                <time datetime="{{ outdoor_read_at.isoformat() }}">{{ outdoor_read_at.strftime('%b %d, %H:%M:%S %Z') }}</time>
+            </span>
+            {% endif %}
         </div>
     </div>
     {% if reboot_message %}<p class="notice" role="status">{{ reboot_message }}</p>{% endif %}

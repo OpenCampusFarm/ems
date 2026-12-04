@@ -509,6 +509,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                     else:
                         coolbot_target_label = "Setpoint differs from targets"
 
+        outdoor = read_outdoor() if read_outdoor else None
         return render_template(
             "monitoring.html", latest=latest,
             overview=build_chart(meter_rows["overview"], now, chart_periods["overview"], OVERVIEW_VIEW),
@@ -530,7 +531,8 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             stale=bool(latest and now - latest["ts"] > GAP),
             coolbot=coolbot, coolbot_last_read=coolbot_last_read, coolbot_online=coolbot_online,
             coolbot_room_read=coolbot_room_read,
-            outdoor=read_outdoor() if read_outdoor else None,
+            outdoor=outdoor,
+            outdoor_read_at=datetime.fromtimestamp(outdoor.ts, FARM_TIME) if outdoor else None,
             pi=read_pi(),
             ems_service="Preview" if demo else service_status("ems"),
             fan_service=fan_service, fan_mode_label=fan_mode_label,

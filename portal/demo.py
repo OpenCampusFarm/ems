@@ -48,7 +48,7 @@ def sample_coolbot():
 
 
 def sample_outdoor():
-    return OutdoorReading(42.1, False)
+    return OutdoorReading(42.1, False, time.time())
 
 
 def sample_pi():
