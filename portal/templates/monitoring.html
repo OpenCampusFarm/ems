@@ -112,7 +112,18 @@
             </div>
             {{ meter_card('pv', overview_view.series.pv, latest.get('pv'), 'kW', 'Sol-Ark') }}
             {{ meter_card('solark_grid_w', overview_view.series.solark_grid_w, latest.get('solark_grid_w'), 'kW', 'Sol-Ark') }}
-            {{ meter_card('battery_soc', 'Stationary battery SoC', latest.get('battery_soc'), '%', 'Sol-Ark') }}
+            {% set battery_power = latest.get('battery_w') %}
+            {% set battery_status = 'Status unavailable' %}
+            {% if numeric(battery_power) %}
+                {% if battery_power < 0 %}
+                    {% set battery_status = 'Charging' %}
+                {% elif battery_power > 0 %}
+                    {% set battery_status = 'Discharging' %}
+                {% else %}
+                    {% set battery_status = 'Idle' %}
+                {% endif %}
+            {% endif %}
+            {{ meter_card('battery_soc', 'Stationary battery SoC', latest.get('battery_soc'), '%', 'Sol-Ark · ' ~ battery_status) }}
             {% for key, label, field, pattern in (
                 ('room', 'Cool room temperature', 'room_f', '%.1f'),
                 ('setpoint', 'CoolBot setpoint', 'setpoint_f', '%g')
