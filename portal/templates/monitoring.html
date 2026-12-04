@@ -64,7 +64,7 @@
                   hx-post="{{ chart_url('reboot_ems') }}" hx-target="#monitoring" hx-swap="outerHTML"
                   hx-sync="#monitoring:replace" hx-disabled-elt="find button" hx-confirm="Restart the EMS service?">
                 <input type="hidden" name="csrf" value="{{ csrf }}">
-                <button type="submit" class="reboot-ems">Reboot EMS</button>
+                <button type="submit" class="primary reboot-ems">Reboot EMS</button>
             </form>
             {% endif %}
         </div>
