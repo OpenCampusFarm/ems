@@ -501,11 +501,11 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                     clean = abs(coolbot.setpoint_f - settings["coolbot_clean_f"]) <= 0.1
                     otherwise = abs(coolbot.setpoint_f - settings["coolbot_other_f"]) <= 0.1
                     if clean and otherwise:
-                        coolbot_target_label = "Auto.clean / Auto.otherwise"
+                        coolbot_target_label = "Auto · Clean / Otherwise"
                     elif clean:
-                        coolbot_target_label = "Auto.clean"
+                        coolbot_target_label = "Auto · Clean"
                     elif otherwise:
-                        coolbot_target_label = "Auto.otherwise"
+                        coolbot_target_label = "Auto · Otherwise"
                     else:
                         coolbot_target_label = "Setpoint differs from targets"
 
