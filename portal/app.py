@@ -189,15 +189,18 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         log.info("[Portal] Operator signed out")
         return redirect(url_for("login"), code=303)
 
+    def auto_fan_label(pid):
+        on = read_auto_fan_status(pid) if pid else None
+        if on is None:
+            return "Auto · Status unavailable"
+        return "Auto · On" if on else "Auto · Off"
+
     @app.get("/fan/status")
     def fan_auto_status():
         if demo:
             return "Auto · Off"
         status, pid = service_info("fan")
-        on = read_auto_fan_status(pid) if status == "Running" and pid else None
-        if on is None:
-            return "Auto · Status unavailable"
-        return "Auto · On" if on else "Auto · Off"
+        return auto_fan_label(pid if status == "Running" else None)
 
     def controller_cards(message=None, error=None, *, current_only=False):
         try:
@@ -224,6 +227,30 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
     @app.get("/")
     def index():
         return render_template("index.html", controls=controller_cards(), monitoring=monitoring(),
+                               demo=demo, csrf=csrf_token())
+
+    @app.post("/ems/reboot")
+    def reboot_ems():
+        verify_csrf()
+        message = "EMS service restarted."
+        try:
+            with database.with_name(database.name + ".lock").open("a") as lock_file:
+                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if demo or service_status("ems") != "Running":
+                    message = "EMS service must be running to restart it."
+                else:
+                    restart_program("ems")
+                    log.info("[Portal] EMS service restarted by operator")
+        except BlockingIOError:
+            message = "A service change is in progress. Try again shortly."
+        except (OSError, ValueError, HTTPException, RPCError):
+            log.exception("[Portal] Unable to restart EMS")
+            message = "Could not confirm the EMS restart. Check the service status."
+
+        if request.headers.get("HX-Request") == "true":
+            return monitoring(reboot_message=message)
+        return render_template("index.html", controls=controller_cards(),
+                               monitoring=monitoring(reboot_message=message),
                                demo=demo, csrf=csrf_token())
 
     @app.post("/coolbot/targets")
@@ -376,7 +403,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                         headers={"Content-Disposition": f'attachment; filename="{name}-{duration}.csv"'})
 
     @app.get("/monitoring")
-    def monitoring():
+    def monitoring(*, reboot_message=None):
         shared_range = request.args.get("range", DEFAULT_PERIOD)
         if shared_range not in PERIODS:
             shared_range = DEFAULT_PERIOD
@@ -451,6 +478,37 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         def range_url(endpoint, chart, key):
             return chart_url(endpoint, **{f"{chart}_range": key})
 
+        fan_service, fan_pid = ("Preview", None) if demo else service_info("fan")
+        fan_mode_label = None
+        coolbot_target_label = None
+        if fan_service == "Running" or coolbot_online is True:
+            try:
+                settings = read_state(database)
+            except (OSError, ValueError, SQLAlchemyError):
+                log.exception("[Portal] Unable to read controller settings for service status")
+                settings = None
+            if fan_service == "Running":
+                fan_mode = settings["fan"] if settings else None
+                fan_mode_label = "Mode unavailable"
+                if fan_mode:
+                    fan_mode_label = auto_fan_label(fan_pid) if fan_mode == "auto" else fan_mode.title()
+            if coolbot_online is True:
+                coolbot_target_label = "Setpoint unavailable"
+                if settings and settings["coolbot"] == "off":
+                    coolbot_target_label = "Manual"
+                elif (settings and numeric(coolbot.setpoint_f) and coolbot.ts is not None
+                      and now - coolbot.ts <= STALE_SECONDS):
+                    clean = abs(coolbot.setpoint_f - settings["coolbot_clean_f"]) <= 0.1
+                    otherwise = abs(coolbot.setpoint_f - settings["coolbot_other_f"]) <= 0.1
+                    if clean and otherwise:
+                        coolbot_target_label = "Clean / Otherwise"
+                    elif clean:
+                        coolbot_target_label = "Clean"
+                    elif otherwise:
+                        coolbot_target_label = "Otherwise"
+                    else:
+                        coolbot_target_label = "Setpoint differs from targets"
+
         return render_template(
             "monitoring.html", latest=latest,
             overview=build_chart(meter_rows["overview"], now, chart_periods["overview"], OVERVIEW_VIEW),
@@ -475,7 +533,8 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             outdoor=read_outdoor() if read_outdoor else None,
             pi=read_pi(),
             ems_service="Preview" if demo else service_status("ems"),
-            fan_service="Preview" if demo else service_status("fan"),
+            fan_service=fan_service, fan_mode_label=fan_mode_label,
+            coolbot_target_label=coolbot_target_label, reboot_message=reboot_message, csrf=csrf_token(),
             numeric=numeric,
         )
     log.info("[Portal] Initialized in %s mode", "demo" if demo else "production")

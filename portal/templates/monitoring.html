@@ -57,12 +57,26 @@
 <div id="monitoring" hx-get="{{ chart_url('monitoring') }}"
      hx-trigger="every 15s, refresh-monitoring" hx-swap="outerHTML" hx-sync="this:drop">
     <div class="status">
-        <div><strong>EMS service</strong><span class="badge {{ 'running' if ems_service == 'Running' }}">{{ ems_service }}</span></div>
-        <div><strong>Fan service</strong><span class="badge {{ 'running' if fan_service == 'Running' }}">{{ fan_service }}</span></div>
+        <div>
+            <strong>EMS service</strong><span class="badge {{ 'running' if ems_service == 'Running' }}">{{ ems_service }}</span>
+            {% if ems_service == 'Running' %}
+            <form class="service-detail" method="post" action="{{ chart_url('reboot_ems') }}"
+                  hx-post="{{ chart_url('reboot_ems') }}" hx-target="#monitoring" hx-swap="outerHTML"
+                  hx-sync="#monitoring:replace" hx-disabled-elt="find button" hx-confirm="Restart the EMS service?">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <button type="submit" class="reboot-ems">Reboot EMS</button>
+            </form>
+            {% endif %}
+        </div>
+        <div>
+            <strong>Fan service</strong><span class="badge {{ 'running' if fan_service == 'Running' }}">{{ fan_service }}</span>
+            {% if fan_mode_label %}<span class="service-detail muted">{{ fan_mode_label }}</span>{% endif %}
+        </div>
         <div>
             <strong>CoolBot</strong>
             {% if coolbot_online is sameas true %}
             <span class="badge running">Online</span>
+            <span class="service-detail muted">{{ coolbot_target_label }}</span>
             {% elif coolbot_online is sameas false %}
             <span class="badge offline">Offline</span>
             {% else %}
@@ -76,6 +90,7 @@
             {% if outdoor and outdoor.estimated %}<span class="muted">Open-Meteo estimate</span>{% endif %}
         </div>
     </div>
+    {% if reboot_message %}<p class="notice" role="status">{{ reboot_message }}</p>{% endif %}
     <section class="status pi-status" aria-labelledby="pi-status-title">
         <h2 id="pi-status-title">Raspberry Pi</h2>
         {% for label, value in (
@@ -123,6 +138,7 @@
                 {% endif %}
             {% endif %}
             {{ meter_card('solark_grid_w', overview_view.series.solark_grid_w, grid_power, 'kW', grid_source) }}
+            {{ meter_card('battery_soc', 'Stationary battery SoC', latest.get('battery_soc'), '%', 'Sol-Ark') }}
             {% set battery_power = latest.get('battery_w') %}
             {% set battery_status = 'Status unavailable' %}
             {% if numeric(battery_power) %}
@@ -134,7 +150,7 @@
                     {% set battery_status = 'Idle' %}
                 {% endif %}
             {% endif %}
-            {{ meter_card('battery_soc', 'Stationary battery SoC', latest.get('battery_soc'), '%', 'Sol-Ark · ' ~ battery_status) }}
+            {{ meter_card('battery_w', 'Stationary battery power', battery_power, 'kW', 'Sol-Ark · ' ~ battery_status) }}
             {% for key, label, field, pattern in (
                 ('room', 'Cool room temperature', 'room_f', '%.1f'),
                 ('setpoint', 'CoolBot setpoint', 'setpoint_f', '%g')
