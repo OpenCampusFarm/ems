@@ -57,17 +57,7 @@
 <div id="monitoring" hx-get="{{ chart_url('monitoring') }}"
      hx-trigger="every 15s, refresh-monitoring" hx-swap="outerHTML" hx-sync="this:drop">
     <div class="status">
-        <div>
-            <strong>EMS service</strong><span class="badge {{ 'running' if ems_service == 'Running' }}">{{ ems_service }}</span>
-            {% if ems_service == 'Running' %}
-            <form class="service-detail" method="post" action="{{ chart_url('reboot_ems') }}"
-                  hx-post="{{ chart_url('reboot_ems') }}" hx-target="#monitoring" hx-swap="outerHTML"
-                  hx-sync="#monitoring:replace" hx-disabled-elt="find button" hx-confirm="Restart the EMS service?">
-                <input type="hidden" name="csrf" value="{{ csrf }}">
-                <button type="submit" class="primary reboot-ems">Reboot EMS</button>
-            </form>
-            {% endif %}
-        </div>
+        <div><strong>EMS service</strong><span class="badge {{ 'running' if ems_service == 'Running' }}">{{ ems_service }}</span></div>
         <div>
             <strong>Fan service</strong><span class="badge {{ 'running' if fan_service == 'Running' }}">{{ fan_service }}</span>
             {% if fan_mode_label %}<span class="service-detail muted">{{ fan_mode_label }}</span>{% endif %}
@@ -287,3 +277,8 @@
         {{ csv_download('carbon', 'Estimated CO₂ avoided') }}
     </section>
 </div>
+
+{% if update_header %}
+{% set reboot_url = chart_url('reboot_ems') %}
+{% include "reboot_ems.html" %}
+{% endif %}

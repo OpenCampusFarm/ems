@@ -1,0 +1,10 @@
+<div id="header-reboot"{% if update_header %} hx-swap-oob="true"{% endif %}{% if ems_service != 'Running' %} hidden{% endif %}>
+    {% if ems_service == 'Running' %}
+    <form method="post" action="{{ reboot_url }}"
+          hx-post="{{ reboot_url }}" hx-target="#monitoring" hx-swap="outerHTML"
+          hx-sync="#monitoring:replace" hx-disabled-elt="find button" hx-confirm="Restart the EMS service?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="sign-out" type="submit">Reboot EMS</button>
+    </form>
+    {% endif %}
+</div>

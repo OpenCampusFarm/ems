@@ -217,17 +217,24 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                                csrf=csrf_token(), message=message, error=None if current_only else error,
                                current_error=error if current_only else None)
 
+    def dashboard_page(controls, *, reboot_message=None):
+        ems_service = "Preview" if demo else service_status("ems")
+        chart_keys = ("range", "overview_range", "solark_range", "egauge_range", "carbon_range", "view")
+        chart_query = {key: request.args[key] for key in chart_keys if key in request.args}
+        return render_template("index.html", controls=controls,
+                               monitoring=monitoring(reboot_message=reboot_message, ems_service=ems_service),
+                               demo=demo, csrf=csrf_token(), ems_service=ems_service,
+                               reboot_url=url_for("reboot_ems", **chart_query))
+
     def controls_response(message=None, error=None):
         cards = controller_cards(message, error)
         if request.headers.get("HX-Request") == "true":
             return cards
-        return render_template("index.html", controls=cards, monitoring=monitoring(),
-                               demo=demo, csrf=csrf_token())
+        return dashboard_page(cards)
 
     @app.get("/")
     def index():
-        return render_template("index.html", controls=controller_cards(), monitoring=monitoring(),
-                               demo=demo, csrf=csrf_token())
+        return dashboard_page(controller_cards())
 
     @app.post("/ems/reboot")
     def reboot_ems():
@@ -249,9 +256,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
 
         if request.headers.get("HX-Request") == "true":
             return monitoring(reboot_message=message)
-        return render_template("index.html", controls=controller_cards(),
-                               monitoring=monitoring(reboot_message=message),
-                               demo=demo, csrf=csrf_token())
+        return dashboard_page(controller_cards(), reboot_message=message)
 
     @app.post("/coolbot/targets")
     def set_coolbot_targets():
@@ -403,7 +408,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                         headers={"Content-Disposition": f'attachment; filename="{name}-{duration}.csv"'})
 
     @app.get("/monitoring")
-    def monitoring(*, reboot_message=None):
+    def monitoring(*, reboot_message=None, ems_service=None):
         shared_range = request.args.get("range", DEFAULT_PERIOD)
         if shared_range not in PERIODS:
             shared_range = DEFAULT_PERIOD
@@ -509,6 +514,9 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                     else:
                         coolbot_target_label = "Setpoint differs from targets"
 
+        update_header = ems_service is None and request.headers.get("HX-Request") == "true"
+        if ems_service is None:
+            ems_service = "Preview" if demo else service_status("ems")
         outdoor = read_outdoor() if read_outdoor else None
         return render_template(
             "monitoring.html", latest=latest,
@@ -534,7 +542,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             outdoor=outdoor,
             outdoor_read_at=datetime.fromtimestamp(outdoor.ts, FARM_TIME) if outdoor else None,
             pi=read_pi(),
-            ems_service="Preview" if demo else service_status("ems"),
+            ems_service=ems_service, update_header=update_header,
             fan_service=fan_service, fan_mode_label=fan_mode_label,
             coolbot_target_label=coolbot_target_label, reboot_message=reboot_message, csrf=csrf_token(),
             numeric=numeric,
