@@ -66,16 +66,14 @@
         <div>
             <strong>Fan service</strong>
             <div class="status-value">
-                <span class="badge {{ 'running' if fan_service == 'Running' }}">{{ fan_service }}</span>
-                {% if fan_mode_label %}<span class="muted">{{ fan_mode_label }}</span>{% endif %}
+                <span class="badge status-badge {{ 'running' if fan_service == 'Running' }}">{{ fan_service }}{% if fan_mode_label %} {{ fan_mode_label }}{% endif %}</span>
             </div>
         </div>
         <div>
             <strong>CoolBot</strong>
             <div class="status-value">
                 {% if coolbot_online is sameas true %}
-                <span class="badge running">Online</span>
-                <span class="muted">{{ coolbot_target_label }}</span>
+                <span class="badge status-badge running">Online{% if coolbot_target_label %} {{ coolbot_target_label }}{% endif %}</span>
                 {% elif coolbot_online is sameas false %}
                 <span class="badge offline">Offline</span>
                 {% else %}
