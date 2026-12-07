@@ -11,22 +11,14 @@
     </nav>
     {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
     {% if message %}<p class="notice" role="status">{{ message }}</p>{% endif %}
-    <p class="muted">Leave a field blank to keep its current value. Saving does not restart services.</p>
+    <p class="muted">Use one setting per line. To clear a setting, leave its value empty after =. Saving does not restart services.</p>
     <form method="post" action="{{ url_for('environment_settings', section=section) }}"
           {% if fragment %}hx-post="{{ url_for('environment_settings', section=section) }}" hx-target="#environment-content"
           hx-disabled-elt="find button"{% endif %}>
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        {% for key, secret, configured, value in fields %}
-        <div class="environment-field">
-            <label for="env-{{ key }}">{{ key }}</label>
-            <input id="env-{{ key }}" name="{{ key }}" type="{{ 'password' if secret else 'text' }}"
-                   value="{{ value }}" maxlength="1024" autocomplete="off"
-                   {% if secret and configured %}placeholder="Configured"{% endif %}>
-            {% if configured %}
-            <label class="environment-clear"><input type="checkbox" name="clear" value="{{ key }}"> Clear</label>
-            {% endif %}
-        </div>
-        {% endfor %}
+        <label class="sr-only" for="environment-editor">{{ section }} environment settings</label>
+        <textarea id="environment-editor" name="environment" wrap="off" spellcheck="false"
+                  autocapitalize="off" autocomplete="off">{{ source }}</textarea>
         <button class="primary" type="submit">Save settings</button>
     </form>
 </section>

@@ -262,13 +262,11 @@ fieldset { min-width: 0; margin: 14px 0 0; border: none; padding: 0; }
 .plot .chart-cursor[visibility="hidden"] { display: none; }
 
 .portal-footer { margin-top: 28px; text-align: center; font-size: .75rem; }
-.portal-footer a { color: var(--muted); }
+.portal-footer a { color: var(--muted); text-decoration: none; }
+.portal-footer a:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 #environment-dialog { width: min(94vw, 620px); max-height: 85vh; padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--ink); }
 #environment-dialog::backdrop { background: #0009; }
 #environment-dialog > form { display: flex; justify-content: flex-end; }
 .environment-settings form { display: grid; gap: 12px; }
-.environment-field { display: grid; gap: 4px; min-width: 0; }
-.environment-field label { overflow-wrap: anywhere; }
-.environment-field input:not([type="checkbox"]) { width: 100%; padding: 8px; border: 1px solid var(--field-border); border-radius: 6px; color: var(--ink); background: var(--surface); }
-.environment-clear { font-size: .85rem; color: var(--muted); }
+#environment-editor { width: 100%; min-height: min(42vh, 360px); padding: 12px; resize: vertical; border: 1px solid var(--field-border); border-radius: 6px; background: var(--page); color: var(--ink); font: .875rem/1.5 ui-monospace, monospace; tab-size: 4; }
 .environment-settings .primary { justify-self: start; padding-inline: 14px; }
