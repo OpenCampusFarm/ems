@@ -8,13 +8,103 @@ Energy Management System with Core (including fan control) and the [operator por
 
 ## Project Structure
 
-```
+The tree includes every file tracked in Git.
+
+```text
 ems/
-├── core/           # Energy control, GPIO fan, devices, and shared storage
-├── portal/         # Operator web console
-├── supervisord.conf
-├── update.sh
-└── ems.service
+├── core/                                # Energy control, equipment clients, data storage, and offline tools
+│   ├── control/                         # Real-time decisions and EV charging policies
+│   │   ├── __init__.py                  # Defines the control package
+│   │   ├── chronos_forecast.py          # Runs local Chronos-Bolt forecasts in a separate Python environment
+│   │   ├── ems_control.py               # Polls farm equipment and applies cooling and charging decisions
+│   │   ├── ev_charge.py                 # Selects Binary or Staged current and builds OpenEVSE claims
+│   │   └── ev_predictive_charge.py      # Implements PID, LQR + Chronos, and MPC charging
+│   ├── database/                        # Shared SQLite settings and telemetry stores
+│   │   ├── __init__.py                  # Defines the database package
+│   │   ├── runtime_storage.py           # Prepares shared SQLite files for the Pi services
+│   │   ├── sqlite_engine.py             # Creates SQLAlchemy engines and configures SQLite WAL mode
+│   │   ├── system_settings.py           # Stores operator settings, control locks, and schema updates
+│   │   └── telemetry_store.py           # Writes, retains, and queries telemetry and carbon estimates
+│   ├── devices/                         # Equipment clients, weather readings, and ventilation control
+│   │   ├── __init__.py                  # Defines the equipment package
+│   │   ├── coolbot_client.py            # Reads CoolBot status and sends setpoint changes over WebSocket
+│   │   ├── egauge_client.py             # Reads eGauge meter channels and electrical measurements
+│   │   ├── evse_client.py               # Reads OpenEVSE state and sends verified charging claims
+│   │   ├── fan_control.py               # Runs GPIO ventilation control in Off, On, or Auto mode
+│   │   ├── fan_status.py                # Publishes and reads the ventilation relay state
+│   │   ├── outdoor_temperature.py       # Reads the outdoor sensor and provides a weather fallback
+│   │   ├── solark_client.py             # Reads Sol-Ark plant power and inverter register data
+│   │   └── watttime_client.py           # Retrieves WattTime grid emissions data
+│   ├── simulation/                      # Offline models, replays, validation, and plots
+│   │   ├── __init__.py                  # Defines the simulation package
+│   │   ├── cooler_analysis.py           # Analyzes simulated cooler energy use and temperature
+│   │   ├── cooler_validate.py           # Compares simulated and measured cooler behavior
+│   │   ├── ems_model.py                 # Models farm equipment, power flow, and EMS rules
+│   │   ├── ems_replay.py                # Runs an offline EMS comparison and writes results
+│   │   ├── ems_report.py                # Builds plots and reports from integrated simulations
+│   │   ├── ems_validate.py              # Compares simulated power flow with Sol-Ark measurements
+│   │   ├── ev_binary_sweep.py           # Compares fixed EV charging currents in simulation
+│   │   ├── ev_model.py                  # Models EV battery, charging, and driving behavior
+│   │   └── ev_report.py                 # Writes EV simulation summaries and plots
+│   ├── telemetry/                       # Live measurements, carbon estimates, and dashboard publishing
+│   │   ├── __init__.py                  # Defines the telemetry package
+│   │   ├── carbon_estimate.py           # Calculates carbon estimates and manages baseline model state
+│   │   ├── dashboard_publish.py         # Records live carbon estimates and publishes configured website data
+│   │   └── ems_telemetry.py             # Builds and stores telemetry samples from farm readings
+│   ├── tools/                           # Historical data export commands
+│   │   ├── __init__.py                  # Defines the tools package
+│   │   ├── coolbot_history_export.py    # Exports CoolBot temperature and setpoint history
+│   │   └── outdoor_history_export.py    # Exports hourly outdoor temperature history
+│   ├── .env.example                     # Example Core credentials and equipment settings
+│   ├── .python-version                  # Python version used by uv for Core
+│   ├── main.py                          # Starts the real-time EMS
+│   ├── pyproject.toml                   # Defines Core dependencies, including Linux GPIO support
+│   └── README.md                        # Core setup, control rules, and simulation guide
+├── docs/                                # Assets used by repository documentation
+│   └── farm-energy-portal.png           # Full-page screenshot of the farm portal
+├── portal/                              # Flask and HTMX operator console
+│   ├── monitoring/                      # Device status polling and chart preparation
+│   │   ├── __init__.py                  # Defines the monitoring package
+│   │   ├── coolbot_monitor.py           # Polls CoolBot and tracks reading freshness
+│   │   ├── outdoor_monitor.py           # Polls outdoor temperature and handles cached readings
+│   │   ├── pi_monitor.py                # Reads Raspberry Pi CPU, memory, disk, and uptime metrics
+│   │   └── power_chart.py               # Defines chart series, time ranges, and plot geometry
+│   ├── services/                        # Server-side control of managed services
+│   │   ├── __init__.py                  # Defines the service-control package
+│   │   └── ems_supervisor.py            # Reads Supervisor status and restarts managed services
+│   ├── static/                          # Browser scripts, styling, icons, and bundled dependencies
+│   │   ├── farm.png                     # Portal favicon
+│   │   ├── htmx.LICENSE                 # License for the bundled HTMX script
+│   │   ├── htmx.min.js                  # Bundled HTMX library for partial page updates
+│   │   ├── portal.css                   # Responsive Portal layout, chart styling, and theme colors
+│   │   ├── portal.js                    # Chart tooltips, dashboard interactions, and dialog behavior
+│   │   └── theme.js                     # Applies and stores the Auto, Light, or Dark theme
+│   ├── templates/                       # Jinja templates for pages and partial updates
+│   │   ├── base.html                    # Common page layout and Portal header
+│   │   ├── controls.html                # EV policy, CoolBot, and Fan controls
+│   │   ├── environment_settings.html    # Editor for supported Core and Portal environment settings
+│   │   ├── ev_current.html              # Manual EV current and pause controls
+│   │   ├── index.html                   # Dashboard shell, service actions, and settings dialog
+│   │   ├── login.html                   # Sign-in form and optional Turnstile widget
+│   │   ├── monitoring.html              # Status panels, metric cards, charts, and CSV links
+│   │   ├── reading_chart.html           # Reusable chart markup and tooltip data
+│   │   └── reboot_ems.html              # Reboot EMS button and confirmation form
+│   ├── web/                             # Flask routes, settings editor, and demo data
+│   │   ├── __init__.py                  # Defines the Portal web package
+│   │   ├── environment_settings.py      # Validates and saves supported environment settings
+│   │   ├── portal_app.py                # Configures Flask, authentication, dashboard routes, and controls
+│   │   └── portal_demo.py               # Generates synthetic data for the local Portal preview
+│   ├── .env.example                     # Example login, session, and Turnstile settings
+│   ├── main.py                          # Starts the production portal or an isolated local demo
+│   ├── pyproject.toml                   # Defines Portal dependencies
+│   ├── README.md                        # Portal setup, controls, and Raspberry Pi deployment guide
+│   ├── run_cloudflared.sh               # Starts the Cloudflare Tunnel connector
+│   └── supervisord.conf                 # Compatibility placeholder for earlier service configurations
+├── .gitignore                           # Ignores local credentials, databases, caches, and generated files
+├── ems.service                          # systemd unit that starts Supervisor on the Raspberry Pi
+├── ReadMe.md                            # Project overview, repository map, and deployment instructions
+├── supervisord.conf                     # Defines the Core, Fan, publisher, Tunnel, Portal, and updater services
+└── update.sh                            # Checks GitHub for updates and restarts EMS after a successful pull
 ```
 
 ## Prerequisites
