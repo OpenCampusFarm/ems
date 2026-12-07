@@ -172,9 +172,9 @@
             {% endfor %}
             <div class="panel metric ev_avoided">
                 <span>Estimated CO₂ avoided</span>
-                <span class="metric-detail">Last 24 hours</span>
+                <span class="metric-detail">Month to date</span>
                 <div class="metric-reading">
-                    <strong>{{ '{:,.2f}'.format(carbon_day_total) if numeric(carbon_day_total) else '—' }}</strong>
+                    <strong>{{ '{:,.2f}'.format(carbon_month_total) if numeric(carbon_month_total) else '—' }}</strong>
                     <small>lb CO₂</small>
                 </div>
             </div>
