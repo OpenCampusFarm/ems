@@ -56,7 +56,9 @@
 {% if message %}<p class="notice" role="status">{{ message }}</p>{% endif %}
 {% if state %}
 <div class="control-grid">
-    {% call mode_card('charging_policy', 'EV charging policy', 'Manual starts at ' ~ ev_max ~ ' A. Staged adjusts charging in steps as solar power changes.') %}
+    {% call mode_card('charging_policy', 'EV charging policy', 'Manual starts at ' ~ ev_max ~ ' A.') %}
+        <p class="muted"><strong>Binary</strong> charges at 12 A when there’s enough extra solar and pauses otherwise.</p>
+        <p class="muted"><strong>Staged</strong> can start at 6 A and speed up as more extra solar becomes available.</p>
         <p class="muted"><strong>In a five-day simulation</strong></p>
         <p class="muted"><strong>PID</strong> charged the truck about as much as the basic solar-only strategy.</p>
         <p class="muted"><strong>LQR + Chronos</strong> used the least grid power of these three and delivered less charge. It uses Staged when a forecast is unavailable.</p>
