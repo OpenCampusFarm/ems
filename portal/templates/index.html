@@ -16,5 +16,17 @@
     {{ monitoring | safe }}
     <h2 class="section-title">Controls</h2>
     <div id="controller-cards">{{ controls | safe }}</div>
+    {% if not demo %}
+    <footer class="portal-footer">
+        <a id="environment-link" href="{{ url_for('environment_settings') }}"
+           hx-get="{{ url_for('environment_settings') }}" hx-target="#environment-content">
+            University of Michigan MDP 2026–present
+        </a>
+    </footer>
+    <dialog id="environment-dialog" aria-label="Environment settings">
+        <form method="dialog"><button class="csv-download">Close</button></form>
+        <div id="environment-content"></div>
+    </dialog>
+    {% endif %}
 </main>
 {% endblock %}

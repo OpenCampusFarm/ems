@@ -1,0 +1,33 @@
+{% if not fragment %}{% extends "base.html" %}{% endif %}
+{% block body %}
+<section class="environment-settings{% if not fragment %} shell{% endif %}">
+    <h2>Environment settings</h2>
+    <nav class="periods" aria-label="Environment files">
+        {% for name in ('portal', 'core') %}
+        <a href="{{ url_for('environment_settings', section=name) }}"
+           {% if fragment %}hx-get="{{ url_for('environment_settings', section=name) }}" hx-target="#environment-content"{% endif %}
+           {% if section == name %}aria-current="true"{% endif %}>{{ name|title }}</a>
+        {% endfor %}
+    </nav>
+    {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+    {% if message %}<p class="notice" role="status">{{ message }}</p>{% endif %}
+    <p class="muted">Leave a field blank to keep its current value. Saving does not restart services.</p>
+    <form method="post" action="{{ url_for('environment_settings', section=section) }}"
+          {% if fragment %}hx-post="{{ url_for('environment_settings', section=section) }}" hx-target="#environment-content"
+          hx-disabled-elt="find button"{% endif %}>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% for key, secret, configured, value in fields %}
+        <div class="environment-field">
+            <label for="env-{{ key }}">{{ key }}</label>
+            <input id="env-{{ key }}" name="{{ key }}" type="{{ 'password' if secret else 'text' }}"
+                   value="{{ value }}" maxlength="1024" autocomplete="off"
+                   {% if secret and configured %}placeholder="Configured"{% endif %}>
+            {% if configured %}
+            <label class="environment-clear"><input type="checkbox" name="clear" value="{{ key }}"> Clear</label>
+            {% endif %}
+        </div>
+        {% endfor %}
+        <button class="primary" type="submit">Save settings</button>
+    </form>
+</section>
+{% endblock %}

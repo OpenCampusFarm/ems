@@ -546,5 +546,9 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             coolbot_target_label=coolbot_target_label, reboot_message=reboot_message, csrf=csrf_token(),
             numeric=numeric,
         )
+    from portal.web.environment_settings import register_environment_settings
+
+    register_environment_settings(app, csrf_token, verify_csrf, demo=demo)
+
     log.info("[Portal] Initialized in %s mode", "demo" if demo else "production")
     return app

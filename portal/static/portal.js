@@ -157,3 +157,8 @@ document.body.addEventListener("htmx:afterSwap", ({ detail }) => {
     }
     setupCharts();
 });
+
+document.getElementById("environment-link")?.addEventListener("htmx:afterRequest", (event) => {
+    const dialog = document.getElementById("environment-dialog");
+    if (event.detail.successful && !dialog.open) dialog.showModal();
+});
