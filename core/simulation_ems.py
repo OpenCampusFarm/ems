@@ -104,7 +104,7 @@ OPENEVSE_VOLTS = 240
 OPENEVSE_MIN_A = 6
 OPENEVSE_MAX_A = 48
 # Binary: one current, on or off. 12 A (2.88 kW) was the slowest current that kept the
-# truck. Same as real_time_ems.py EV_CHARGE_AMPS.
+# truck under the fixed-current simulation policy.
 BINARY_AMPS = 12
 # Staged: off and 4 levels evenly spaced from 6 A to 48 A (14 A apart) = 6, 20, 34, 48 A.
 # Same as real_time_ems.py EV_STAGED_AMPS.

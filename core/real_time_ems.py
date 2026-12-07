@@ -9,7 +9,6 @@ Decision logic (every POLL_INTERVAL seconds):
      If dirty  → CoolBot setpoint = SETPOINT_ECON
   5. EV charging (EV_MODE) only uses excess PV, never grid or night charging, on any day.
      The truck needs little energy and stops by itself when full.
-       binary: charge at EV_CHARGE_AMPS while excess PV covers it, otherwise block
        staged: charge at the highest of EV_STAGED_AMPS that excess PV covers, otherwise block
   4. In CoolBot Auto, apply the matching target from system.db (defaults 45°F/50°F)
   5. Use the charging policy selected in system.db to set the EV current
@@ -268,7 +267,7 @@ def run_ems_cycle(policy: str, predictive: PredictiveCharging | None = None) -> 
             elif predictive is not None:
                 amps = predictive.decide(policy, surplus_w, ev_data["power_w"], moer, time.monotonic())
             else:
-                amps = choose_ev_amps(surplus_w if surplus_w is not None else 0, policy)
+                amps = choose_ev_amps(surplus_w if surplus_w is not None else 0)
             set_charging(amps > 0, amps)
             if predictive is not None:
                 predictive.previous = amps

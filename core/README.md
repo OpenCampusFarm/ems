@@ -71,7 +71,7 @@ Surplus is calculated by `excess_pv_watts()` in `ev_current_policy.py`, using:
 
 Measured EV power is used to exclude the charger’s own demand from site loads.
 
-The charging policy is read from `system.db` **at EMS startup** and passed to `choose_ev_amps()` each cycle. Charging levels and selection rules are defined in `ev_current_policy.py`.
+The charging policy is read from `system.db` **at EMS startup** and used to select the charging current each cycle. Existing Binary settings use Staged. Charging levels and selection rules are defined in `ev_current_policy.py`.
 
 ### Manual EV Current
 

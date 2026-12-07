@@ -89,7 +89,7 @@ class PredictiveCharging:
             self.pending = self.executor.submit(forecast, tuple(self.context), self.python, self.model)
         if prediction is None or not math.isfinite(actual_w):
             log.info("[EV] Chronos forecast unavailable; using Staged")
-            return choose_ev_amps(surplus, "staged")
+            return choose_ev_amps(surplus)
 
         # Replay feedback gain for measured EV power and the last command.
         # Use the forecast only to lower the reference against measured surplus.

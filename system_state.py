@@ -12,7 +12,7 @@ from database import sqlite_engine
 
 ROOT = Path(__file__).resolve().parent
 DATABASE = Path(os.environ.get("EMS_SYSTEM_DB", ROOT / "system.db"))
-MODES = {"fan": ("off", "on", "auto"), "charging_policy": ("binary", "staged", "lqr_chronos", "mpc"), "coolbot": ("off", "auto")}
+MODES = {"fan": ("off", "on", "auto"), "charging_policy": ("staged", "lqr_chronos", "mpc"), "coolbot": ("off", "auto")}
 RESTART_MODES = ("fan", "charging_policy")
 COOLBOT_MIN_F = 34
 COOLBOT_MAX_F = 65
@@ -73,6 +73,8 @@ def read_state(path=DATABASE):
         defaults["coolbot"] = "off"
     if settings.get("advanced_charging_policy"):
         settings["charging_policy"] = settings["advanced_charging_policy"]
+    elif settings.get("charging_policy") == "binary":
+        settings["charging_policy"] = DEFAULTS["charging_policy"]
     return {**defaults, **settings}
 
 
