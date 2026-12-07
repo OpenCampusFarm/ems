@@ -170,6 +170,14 @@
                 </div>
             </div>
             {% endfor %}
+            <div class="panel metric ev_avoided">
+                <span>Estimated CO₂ avoided</span>
+                <span class="metric-detail">Last 24 hours</span>
+                <div class="metric-reading">
+                    <strong>{{ '{:,.2f}'.format(carbon_day_total) if numeric(carbon_day_total) else '—' }}</strong>
+                    <small>lb CO₂</small>
+                </div>
+            </div>
         </div>
         {{ chart_panel(overview, overview_view, 'overview', 'power-chart-viewport',
                        csv_download('overview', 'Farm overview'), 'Negative Sol-Ark grid power = export.') }}

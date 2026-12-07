@@ -471,6 +471,18 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         except (OSError, SQLAlchemyError):
             log.exception("[Portal] Could not read carbon estimates")
             carbon_rows = []
+        day_carbon_rows = carbon_rows
+        if ranges["carbon"] != "day":
+            try:
+                _, day_carbon_rows, _ = read_chart("day", CARBON_VIEW, now)
+            except (OSError, SQLAlchemyError):
+                log.exception("[Portal] Could not read the last 24 hours of carbon estimates")
+                day_carbon_rows = []
+        day_values = [
+            row[f"{key}_lb"] for row in day_carbon_rows for key in CARBON_VIEW.series
+            if numeric(row[f"{key}_lb"])
+        ]
+        carbon_day_total = sum(day_values) if day_values else None
         carbon_totals = {}
         for key in CARBON_VIEW.series:
             field = f"{key}_lb"
@@ -556,7 +568,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             egauge=build_chart(meter_rows["egauge"], now, chart_periods["egauge"], EGAUGE_VIEW),
             egauge_view=EGAUGE_VIEW, egauge_details=egauge_details,
             carbon=build_chart(carbon_rows, now, chart_periods["carbon"], CARBON_VIEW), carbon_view=CARBON_VIEW,
-            carbon_totals=carbon_totals,
+            carbon_totals=carbon_totals, carbon_day_total=carbon_day_total,
             selected_view=selected_view, diagnostics=diagnostics,
             solark_power_series=SOLARK_VIEWS["power"].series,
             fields=fields, solark_status=status,
