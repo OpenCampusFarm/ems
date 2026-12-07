@@ -203,7 +203,7 @@ fieldset { min-width: 0; margin: 14px 0 0; border: none; padding: 0; }
 .segments button[aria-pressed="true"]:hover, .primary:hover { background: var(--teal-hover); }
 .retry { min-height: 44px; color: var(--teal); border: 0; background: transparent; text-decoration: underline; }
 .segments button:disabled { cursor: not-allowed; }
-.htmx-request .segments button:disabled { cursor: wait; }
+form.htmx-request .segments button:disabled { cursor: wait; }
 .ev-current-control { margin-top: 14px; border-top: 1px solid var(--border); }
 .ev-current-control .notice { margin-block: 12px 0; }
 .ev-current-control label, .ev-current-control output { font-weight: 650; }
@@ -216,7 +216,7 @@ fieldset { min-width: 0; margin: 14px 0 0; border: none; padding: 0; }
 .notice { margin-bottom: 12px; padding: 10px 13px; border: 1px solid var(--success-border); border-radius: 8px; color: var(--success-ink); background: var(--success-bg); }
 .notice.error { border-color: var(--error-border); color: var(--error-ink); background: var(--error-bg); }
 .applying { display: none; }
-.htmx-request .applying { display: block; }
+form.htmx-request > .applying { display: block; }
 .login { display: grid; place-items: center; padding-block: 55px; }
 .login-panel { width: min(100%, 410px); padding: 24px; }
 .login-panel p { margin-top: 10px; }
