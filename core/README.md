@@ -781,6 +781,6 @@ Terminal reports include:
 
 ### Predictive EV charging
 
-MPC plans six five-minute steps using the current surplus as its forecast and limits requested current to the solar surplus. LQR + Chronos uses the median forecast from Chronos-Bolt and falls back to Staged until a fresh forecast is ready. Both options use the live EMS cycle and keep the existing charger claim checks.
+PID adjusts the current toward the available solar surplus using the five-minute EMS readings. MPC plans six five-minute steps using the current surplus as its forecast and limits requested current to the solar surplus. LQR + Chronos uses the median forecast from Chronos-Bolt and falls back to Staged until a fresh forecast is ready. These options use the live EMS cycle and keep the existing charger claim checks.
 
 For Chronos, point `EMS_CHRONOS_PYTHON` in `core/.env` at a separate Python environment with `chronos-forecasting` and CPU PyTorch installed. Point `EMS_CHRONOS_MODEL` at a local Chronos-Bolt checkpoint directory. The worker runs on CPU with local model files and starts forecasting after 32 recent samples.

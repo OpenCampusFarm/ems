@@ -52,6 +52,9 @@ class PredictiveCharging:
     def __init__(self, interval):
         self.interval = interval
         self.previous = 0
+        self.pid_integral = 0.0
+        self.pid_error = None
+        self.pid_at = None
         self.context = deque(maxlen=CONTEXT)
         self.observed_at = None
         self.pending = None
@@ -59,7 +62,33 @@ class PredictiveCharging:
         self.python = os.getenv("EMS_CHRONOS_PYTHON")
         self.model = os.getenv("EMS_CHRONOS_MODEL")
 
+    def pid(self, surplus, actual_w, now):
+        target = min(MAX_AMPS * EV_CHARGER_VOLTS, max(0, surplus)) if surplus is not None else 0
+        ceiling = math.floor(target / EV_CHARGER_VOLTS)
+        if ceiling < MIN_CURRENT_AMPS or not math.isfinite(actual_w):
+            self.pid_integral = 0.0
+            self.pid_error = self.pid_at = None
+            return 0
+
+        error = (target - actual_w) / EV_CHARGER_VOLTS
+        elapsed = (now - self.pid_at) / self.interval if self.pid_at is not None else 0
+        if 0.5 <= elapsed <= 1.5:
+            integral = self.pid_integral + 0.1 * error * elapsed
+            derivative = (error - self.pid_error) / elapsed
+        else:
+            integral = derivative = 0.0
+
+        upper = min(ceiling, self.previous + MIN_CURRENT_AMPS)
+        raw = actual_w / EV_CHARGER_VOLTS + 0.3 * error + integral + 0.15 * derivative
+        limited = max(MIN_CURRENT_AMPS, min(upper, raw))
+        # Stop the integral from accumulating past the solar and ramp limits.
+        self.pid_integral = max(-6.0, min(6.0, integral + limited - raw))
+        self.pid_error, self.pid_at = error, now
+        return math.floor(limited)
+
     def decide(self, policy, surplus, actual_w, moer, now):
+        if policy == "pid":
+            return self.pid(surplus, actual_w, now)
         if policy == "mpc":
             if surplus is None:
                 return 0

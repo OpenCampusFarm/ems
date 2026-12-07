@@ -26,7 +26,6 @@ from process_control import restart_program, service_info, service_status
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.append(str(Path(__file__).resolve().parents[1] / "core"))
-from core.ev_current_policy import EV_STAGED_AMPS
 from fan_runtime import read_auto_fan_status
 from outdoor_monitor import OutdoorMonitor
 from power_flow import (
@@ -50,7 +49,7 @@ CONTROL_LABELS = {"fan": "Fan mode", "charging_policy": "Charging policy", "cool
 def control_mode_label(target, mode):
     if (target, mode) == ("coolbot", "off"):
         return "Manual"
-    return {"lqr_chronos": "LQR + Chronos", "mpc": "MPC"}.get(mode, mode.title())
+    return {"pid": "PID", "lqr_chronos": "LQR + Chronos", "mpc": "MPC"}.get(mode, mode.title())
 
 
 def diagnostic_field(key):
@@ -215,7 +214,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                                state=state, modes=MODES, demo=demo, mode_label=control_mode_label,
                                fan_status=fan_auto_status() if not current_only and state and state["fan"] == "auto" else None,
                                coolbot_min=COOLBOT_MIN_F, coolbot_max=COOLBOT_MAX_F,
-                               ev_min=EV_MIN_A, ev_max=EV_MAX_A, staged_amps=EV_STAGED_AMPS,
+                               ev_min=EV_MIN_A, ev_max=EV_MAX_A,
                                csrf=csrf_token(), message=message, error=None if current_only else error,
                                current_error=error if current_only else None)
 

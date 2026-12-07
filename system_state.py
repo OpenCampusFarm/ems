@@ -12,7 +12,7 @@ from database import sqlite_engine
 
 ROOT = Path(__file__).resolve().parent
 DATABASE = Path(os.environ.get("EMS_SYSTEM_DB", ROOT / "system.db"))
-MODES = {"fan": ("off", "on", "auto"), "charging_policy": ("staged", "lqr_chronos", "mpc"), "coolbot": ("off", "auto")}
+MODES = {"fan": ("off", "on", "auto"), "charging_policy": ("staged", "pid", "lqr_chronos", "mpc"), "coolbot": ("off", "auto")}
 RESTART_MODES = ("fan", "charging_policy")
 COOLBOT_MIN_F = 34
 COOLBOT_MAX_F = 65
@@ -29,7 +29,7 @@ DEFAULTS = {
 ADDED_COLUMNS = {
     "charging_policy": "TEXT NOT NULL DEFAULT 'staged' CHECK (charging_policy IN ('binary', 'staged'))",
     # Keep the original policy constraint so existing SQLite files can add this column.
-    "advanced_charging_policy": "TEXT CHECK (advanced_charging_policy IN ('lqr_chronos', 'mpc'))",
+    "advanced_charging_policy": "TEXT CHECK (advanced_charging_policy IN ('pid', 'lqr_chronos', 'mpc'))",
     "charging_policy_pending": "INTEGER NOT NULL DEFAULT 0 CHECK (charging_policy_pending IN (0, 1))",
     "coolbot": "TEXT NOT NULL DEFAULT 'auto' CHECK (coolbot IN ('off', 'auto'))",
     "ev_manual_amps": (
@@ -101,6 +101,13 @@ def _edit_state(path):
     with sqlite_engine(path).begin() as db:
         db.exec_driver_sql("BEGIN IMMEDIATE")
         columns = {row[1] for row in db.exec_driver_sql("PRAGMA table_info(system)")}
+        schema = db.exec_driver_sql("SELECT sql FROM sqlite_schema WHERE name = 'system'").scalar_one()
+        if "advanced_charging_policy IN ('lqr_chronos', 'mpc')" in schema:
+            db.exec_driver_sql("ALTER TABLE system RENAME COLUMN advanced_charging_policy TO previous_policy")
+            definition = ADDED_COLUMNS["advanced_charging_policy"]
+            db.exec_driver_sql(f"ALTER TABLE system ADD COLUMN advanced_charging_policy {definition}")
+            db.exec_driver_sql("UPDATE system SET advanced_charging_policy = previous_policy")
+            db.exec_driver_sql("ALTER TABLE system DROP COLUMN previous_policy")
         for name, definition in ADDED_COLUMNS.items():
             if name not in columns:
                 db.exec_driver_sql(f"ALTER TABLE system ADD COLUMN {name} {definition}")
@@ -121,7 +128,7 @@ def save_mode(target, mode, path=DATABASE):
     update = update.values({pending: 1})
     changed = setting != mode
     if target == "charging_policy":
-        advanced = mode if mode in ("lqr_chronos", "mpc") else None
+        advanced = mode if mode in ("pid", "lqr_chronos", "mpc") else None
         update = update.values(charging_policy="staged" if advanced else mode,
                                advanced_charging_policy=advanced, ev_manual_amps=None)
         effective = func.coalesce(SETTINGS.c.advanced_charging_policy, setting)

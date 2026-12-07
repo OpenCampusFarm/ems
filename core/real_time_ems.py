@@ -264,6 +264,8 @@ def run_ems_cycle(policy: str, predictive: PredictiveCharging | None = None) -> 
                 return
             if manual is not None:
                 amps = manual
+                if policy == "pid" and predictive is not None:
+                    predictive.pid(None, 0, time.monotonic())
             elif predictive is not None:
                 amps = predictive.decide(policy, surplus_w, ev_data["power_w"], moer, time.monotonic())
             else:
@@ -324,7 +326,7 @@ def main() -> None:
             signal.signal(sig, _handle_signal)
     log.info("[EMS] Starting up...")
     policy = state["charging_policy"]
-    predictive = PredictiveCharging(POLL_INTERVAL) if policy in ("lqr_chronos", "mpc") else None
+    predictive = PredictiveCharging(POLL_INTERVAL) if policy in ("pid", "lqr_chronos", "mpc") else None
     log.info("Campus Farm EMS starting — %s charging, poll every %ds", policy, POLL_INTERVAL)
     try:
         while not _stop.is_set():

@@ -56,8 +56,12 @@
 {% if message %}<p class="notice" role="status">{{ message }}</p>{% endif %}
 {% if state %}
 <div class="control-grid">
-    {% set staged_levels = (staged_amps[:-1] | join(', ')) ~ ', and ' ~ staged_amps[-1] %}
-    {{ mode_card('charging_policy', 'EV charging policy', 'Manual requests ' ~ ev_max ~ ' A when selected. Staged selects from ' ~ staged_levels ~ ' A. MPC plans using current solar surplus. LQR + Chronos uses a solar forecast and falls back to Staged while the forecast is unavailable.') }}
+    {% call mode_card('charging_policy', 'EV charging policy', 'Manual starts at ' ~ ev_max ~ ' A. Staged adjusts charging in steps as solar power changes.') %}
+        <p class="muted"><strong>In a five-day simulation</strong></p>
+        <p class="muted"><strong>PID</strong> charged the truck about as much as the basic solar-only strategy.</p>
+        <p class="muted"><strong>LQR + Chronos</strong> used the least grid power of these three and delivered less charge. It uses Staged when a forecast is unavailable.</p>
+        <p class="muted"><strong>MPC</strong> charged the truck about as much as PID while drawing less from the grid.</p>
+    {% endcall %}
     {% call mode_card('coolbot', 'CoolBot setpoints', 'Manual uses the setpoint you set on CoolBot. Auto adjusts it based on solar and grid carbon.') %}
         {% if state.coolbot == 'auto' %}
         <p class="muted" id="coolbot-rule">Auto uses the Clean energy target when solar reaches 500 W or grid carbon is below 1,400 lb CO₂/MWh. Set it at or below the Otherwise target.</p>
