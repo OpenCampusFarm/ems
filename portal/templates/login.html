@@ -1,5 +1,8 @@
 {% extends "base.html" %}
 {% block body %}
+{% if turnstile_site_key %}
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+{% endif %}
 <main class="shell login">
     <section class="panel login-panel">
         <h1>Sign in</h1>
@@ -12,6 +15,9 @@
             <input id="username" name="username" autocomplete="username" required>
             <label for="password">Password</label>
             <input id="password" name="password" type="password" autocomplete="current-password" required>
+            {% if turnstile_site_key %}
+            <div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" data-action="login" data-size="compact"></div>
+            {% endif %}
             <button class="primary" type="submit">Sign in</button>
         </form>
     </section>

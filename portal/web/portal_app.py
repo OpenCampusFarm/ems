@@ -124,6 +124,11 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         SESSION_REFRESH_EACH_REQUEST=False,
         MAX_CONTENT_LENGTH=4096,
     )
+    turnstile_site_key = "" if demo else os.getenv("PORTAL_TURNSTILE_SITE_KEY", "").strip()
+    turnstile_secret_key = "" if demo else os.getenv("PORTAL_TURNSTILE_SECRET_KEY", "").strip()
+    if bool(turnstile_site_key) != bool(turnstile_secret_key):
+        raise RuntimeError("Configure both Portal Turnstile keys.")
+    turnstile_hostname = os.getenv("PORTAL_TURNSTILE_HOSTNAME", "farm.shian.fun")
     attempts = deque()
     login_lock = Lock()
 
@@ -131,9 +136,13 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
     def headers(response):
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
+        turnstile_csp = (
+            " https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com"
+            if turnstile_site_key and request.endpoint == "login" else ""
+        )
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; style-src 'self'; script-src 'self'; "
-            "object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+            "default-src 'self'; style-src 'self'; script-src 'self'" + turnstile_csp
+            + "; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
         )
         return response
 
@@ -154,18 +163,40 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                 return "", 200, {"HX-Redirect": url_for("login")}
             return response
 
+    def login_page(error=None, status=200):
+        return render_template("login.html", csrf=csrf_token(), demo=demo, error=error,
+                               turnstile_site_key=turnstile_site_key), status
+
     @app.route("/login", methods=["GET", "POST"])
     def login():
         error = None
         if request.method == "POST":
             verify_csrf()
+            if turnstile_site_key:
+                token = request.form.get("cf-turnstile-response", "")
+                if not token or len(token) > 2048:
+                    return login_page("Complete the verification and try again.", 400)
+                try:
+                    result = requests.post(
+                        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+                        data={"secret": turnstile_secret_key, "response": token},
+                        timeout=5,
+                    )
+                    result.raise_for_status()
+                    verification = result.json()
+                except (requests.RequestException, ValueError):
+                    log.warning("[Portal] Turnstile verification unavailable")
+                    return login_page("Verification is temporarily unavailable. Try again.", 503)
+                if (not isinstance(verification, dict) or verification.get("success") is not True
+                        or verification.get("hostname") != turnstile_hostname
+                        or verification.get("action") != "login"):
+                    return login_page("Verification did not pass. Try again.", 400)
             with login_lock:
                 now = time.monotonic()
                 while attempts and now - attempts[0] >= 60:
                     attempts.popleft()
                 if len(attempts) >= 8:
-                    return render_template("login.html", csrf=csrf_token(), demo=demo,
-                                           error="Too many attempts. Try again in one minute."), 429
+                    return login_page("Too many attempts. Try again in one minute.", 429)
                 valid_user = hmac.compare_digest(request.form.get("username", "").encode(), username.encode())
                 valid_password = hmac.compare_digest(request.form.get("password", "").encode(), password.encode())
                 if valid_user and valid_password:
@@ -179,7 +210,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                 attempts.append(now)
                 log.warning("[Portal] Sign-in rejected")
             error = "Check your username and password."
-        return render_template("login.html", csrf=csrf_token(), demo=demo, error=error)
+        return login_page(error)
 
     @app.post("/logout")
     def logout():

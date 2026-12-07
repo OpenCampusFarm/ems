@@ -24,6 +24,12 @@ openssl rand -hex 32
 
 Set `PORTAL_USERNAME`, `PORTAL_PASSWORD`, and `PORTAL_SECRET_KEY` in `.env`. Use the generated hex string as the signing key.
 
+## Optional login verification
+
+In the Cloudflare dashboard, create a Turnstile widget in **Managed** mode for `farm.shian.fun`. Put its Site Key and Secret Key in `portal/.env` as `PORTAL_TURNSTILE_SITE_KEY` and `PORTAL_TURNSTILE_SECRET_KEY`. Keep the secret on the Pi. Set `PORTAL_TURNSTILE_HOSTNAME` if you use a different hostname.
+
+Restart the Portal with `sudo systemctl restart ems` and test signing in from a private browser window. Turnstile may verify a browser automatically or ask the user to check a box. Demo mode uses the local login without Turnstile.
+
 ## Preview on macOS
 
 ```bash
