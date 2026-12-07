@@ -471,18 +471,6 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         except (OSError, SQLAlchemyError):
             log.exception("[Portal] Could not read carbon estimates")
             carbon_rows = []
-        farm_now = datetime.fromtimestamp(now, FARM_TIME)
-        month_start = farm_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
-        try:
-            month_carbon_rows = read_equipment_carbon(telemetry, month_start, now)
-        except (OSError, SQLAlchemyError):
-            log.exception("[Portal] Could not read this month's carbon estimates")
-            month_carbon_rows = []
-        month_values = [
-            row[f"{key}_lb"] for row in month_carbon_rows for key in CARBON_VIEW.series
-            if numeric(row[f"{key}_lb"])
-        ]
-        carbon_month_total = sum(month_values) if month_values else None
         carbon_totals = {}
         for key in CARBON_VIEW.series:
             field = f"{key}_lb"
@@ -568,7 +556,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             egauge=build_chart(meter_rows["egauge"], now, chart_periods["egauge"], EGAUGE_VIEW),
             egauge_view=EGAUGE_VIEW, egauge_details=egauge_details,
             carbon=build_chart(carbon_rows, now, chart_periods["carbon"], CARBON_VIEW), carbon_view=CARBON_VIEW,
-            carbon_totals=carbon_totals, carbon_month_total=carbon_month_total,
+            carbon_totals=carbon_totals,
             selected_view=selected_view, diagnostics=diagnostics,
             solark_power_series=SOLARK_VIEWS["power"].series,
             fields=fields, solark_status=status,
