@@ -1,6 +1,6 @@
 # EMS
 
-Energy Management System with `core`, `fan`, and the [operator portal](portal/README.md). Use the portal setup to configure the operator account and its Python environment.
+Energy Management System with Core (including fan control) and the [operator portal](portal/README.md). Use the portal setup to configure the operator account and its Python environment.
 
 ## Farm Energy Portal
 
@@ -10,10 +10,8 @@ Energy Management System with `core`, `fan`, and the [operator portal](portal/RE
 
 ```
 ems/
-├── core/           # Core subproject
-├── fan/            # Fan subproject
+├── core/           # Energy control, GPIO fan, devices, and shared storage
 ├── portal/         # Operator web console
-├── system_state.py # Shared controller settings
 ├── supervisord.conf
 ├── update.sh
 └── ems.service
@@ -40,15 +38,15 @@ This starts supervisord, which manages the following processes:
 
 | Program               | Description                                             |
 | --------------------- | ------------------------------------------------------- |
-| `core`                | Runs `core/main.py` from the core virtual environment   |
-| `fan`                 | Runs `fan/main.py` from the fan virtual environment     |
+| `core`                | Runs `core/main.py` as root   |
+| `fan`                 | Runs `core.devices.fan_control` as root in the Core environment     |
 | `dashboard_publisher` | Publishes power and carbon readings to the farm website |
 | `portal`              | Runs the operator web console                           |
 | `updater`             | Polls GitHub every 2 min and restarts on new commits    |
 
 ## Databases
 
-`system.db` stores equipment settings and `telemetry.db` stores readings. Both use local SQLite through SQLAlchemy 2 and open existing files directly. [Connection setup](database.py)
+`system.db` stores equipment settings and `telemetry.db` stores readings. Both use local SQLite through SQLAlchemy 2 and open existing files directly. [Connection setup](core/database/sqlite_engine.py)
 
 Moving to the Turso Database engine would require importing the telemetry tables as regular tables because the current schema uses `WITHOUT ROWID`. [Turso compatibility](https://github.com/tursodatabase/turso/blob/main/COMPAT.md)
 

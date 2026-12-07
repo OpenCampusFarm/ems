@@ -1,13 +1,14 @@
 [project]
 name = "core"
 version = "0.1.0"
-description = "Campus Farm EMS real-time control loop"
+description = "Campus Farm EMS and GPIO ventilation control"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     "astral>=3.2,<4",
     "python-dotenv>=1.0",
     "requests>=2.32",
+    "RPi.GPIO>=0.7; sys_platform == 'linux'",
     "sqlalchemy>=2.0.45,<3",
     "websockets>=16.0",
     "matplotlib>=3.9",

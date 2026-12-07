@@ -28,19 +28,18 @@ Set `PORTAL_USERNAME`, `PORTAL_PASSWORD`, and `PORTAL_SECRET_KEY` in `.env`. Use
 
 ```bash
 cd portal
-uv run python app.py --demo
+uv run python main.py --demo
 ```
 
 Open <http://127.0.0.1:8080>. With no configured password, use `operator` / `farm-preview`. Demo mode uses synthetic data and cannot control farm equipment.
 
 ## Install on the Raspberry Pi
 
-Configure the three `.env` files, then install the Python environments and the shared [systemd service](../ems.service).
+Configure `core/.env` and `portal/.env`, then install the two environments and the shared [systemd service](../ems.service). Core and Fan both use the CoolBot credentials in `core/.env`. For existing installs, copy over the two CoolBot settings if they were only configured in `fan/.env`.
 
 ```bash
 cd /home/pi/ems
 (cd core && uv sync)
-(cd fan && uv sync)
 (cd portal && uv sync)
 
 sudo install -m 0644 ems.service /etc/systemd/system/ems.service

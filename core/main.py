@@ -1,4 +1,12 @@
-from real_time_ems import main
+"""Entry point for the campus farm EMS."""
+
+import sys
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from core.control.ems_control import main
 
 if __name__ == "__main__":
     main()

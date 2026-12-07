@@ -10,24 +10,13 @@ The offline simulation compares **No EMS**, **Binary EMS**, and **Staged EMS** u
 
 ```text
 core/
-├── main.py                       # Real-time entry point
-├── real_time_ems.py               # Main EMS control loop
-├── solArk_inverter.py             # SolArk inverter API client
-├── egauge_client.py               # eGauge power meter client
-├── egauge_client_test.py          # Manual eGauge connectivity test
-├── simulation_ems.py              # Offline models, inputs, and simulation engine
-├── run_simulation_ems.py          # Simulation CLI, summaries, and plotting
-├── ev_real_data_simulation.py     # Base EV model used by the simulation
-├── ev_demo_outputs.py             # EV-specific simulation outputs
-├── integrated_demo_outputs.py    # Integrated simulation reports and plots
-├── binary_charge_speed.py        # Sweep Binary charging currents and solar charging rules
-├── cooler_analysis.py            # Plot cooler energy, temperature ranges, and violations
-├── cooler_validation.py          # Compare measured and simulated cooler temperatures
-├── validate_model.py             # Compare original/tuned models with SolArk inverter data
-├── Data/                        # Solar, emissions, and outdoor temperature inputs
-└── Loads/
-    ├── coolbot.py                # CoolBot AC controller (Blynk WebSocket)
-    └── openevse.py               # OpenEVSE charger (local HTTP API, EVSE claim)
+├── main.py         # Real-time EMS entry point
+├── control/        # EMS loop, EV charging strategies, and Chronos worker
+├── database/       # Shared SQLite settings and telemetry
+├── devices/        # CoolBot, OpenEVSE, eGauge, Sol-Ark, WattTime, outdoor temperature, and fan control
+├── telemetry/      # EMS measurements, carbon estimates, and dashboard publishing
+├── simulation/     # Offline models, replays, validation, and reports
+└── tools/          # CoolBot and outdoor-temperature history exports
 ```
 
 ## Real-Time Decision Logic
@@ -63,7 +52,7 @@ If WattTime is unavailable, the clean-energy decision uses PV alone.
 
 Automatic charging uses estimated surplus PV, independently of grid carbon intensity.
 
-Surplus is calculated by `excess_pv_watts()` in `ev_current_policy.py`, using:
+Surplus is calculated by `excess_pv_watts()` in `control/ev_charge.py`, using:
 
 - SolArk PV power.
 - SolArk total load power.
@@ -71,7 +60,7 @@ Surplus is calculated by `excess_pv_watts()` in `ev_current_policy.py`, using:
 
 Measured EV power is used to exclude the charger’s own demand from site loads.
 
-The charging policy is read from `system.db` **at EMS startup** and used to select the charging current each cycle. Binary requests 12 A when surplus solar can cover it. Staged can start at 6 A. Charging levels and selection rules are defined in `ev_current_policy.py`.
+The charging policy is read from `system.db` **at EMS startup** and used to select the charging current each cycle. Binary requests 12 A when surplus solar can cover it. Staged can start at 6 A. Charging levels and selection rules are defined in `control/ev_charge.py`.
 
 ### Manual EV Current
 
@@ -130,7 +119,6 @@ Key variables:
 - `OPENEVSE_USER` / `OPENEVSE_PASSWORD`: optional OpenEVSE HTTP authentication.
 - `OPENEVSE_CLAIM_ID`: numeric EVSE claim client ID; default `20`.
 - `EGAUGE_METER_NAME` / `EGAUGE_USER` / `EGAUGE_PASSWORD`: eGauge meter configuration.
-- `EV_MODE`: `binary` (default) or `staged`.
 
 OpenEVSE HTTP requests use a 10-second timeout. The charger must be reachable from the machine running the EMS.
 
@@ -150,7 +138,7 @@ The simulation does not require hardware connections or real-time API credential
 
 ### Simulation Files
 
-**`simulation_ems.py`** contains:
+**`simulation/ems_model.py`** contains:
 
 - Equipment parameters.
 - Cooler, fan, truck, and stationary battery models.
@@ -159,7 +147,7 @@ The simulation does not require hardware connections or real-time API credential
 - Delivery scheduling.
 - Minute-by-minute execution.
 
-**`run_simulation_ems.py`** contains:
+**`simulation/ems_replay.py`** contains:
 
 - Command-line options.
 - Execution of all three controller modes.
@@ -185,13 +173,13 @@ These packages must be available in the project environment.
 Run simulation commands from the **repository root**, because default input paths begin with `core/Data/`.
 
 ```bash
-uv run python core/run_simulation_ems.py
+uv run --project core python -m core.simulation.ems_replay
 ```
 
 Custom input files:
 
 ```bash
-uv run python core/run_simulation_ems.py \
+uv run --project core python -m core.simulation.ems_replay \
   --week-pv-xlsx path/to/solar.xlsx \
   --moer-csv path/to/moer.csv \
   --outdoor-csv path/to/temperatures.csv \
@@ -201,14 +189,14 @@ uv run python core/run_simulation_ems.py \
 Display plots:
 
 ```bash
-uv run python core/run_simulation_ems.py --show-plot
+uv run --project core python -m core.simulation.ems_replay --show-plot
 ```
 
 Additional scenario options:
 
 ```bash
-uv run python core/run_simulation_ems.py --battery-first
-uv run python core/run_simulation_ems.py --compare-fan-power
+uv run --project core python -m core.simulation.ems_replay --battery-first
+uv run --project core python -m core.simulation.ems_replay --compare-fan-power
 ```
 
 
@@ -331,7 +319,7 @@ results/integrated_simulation/
 
 Battery-first scenarios use a `_battery-first` directory suffix.
 
-Additional reports and charts are generated by `ev_demo_outputs.py` and `integrated_demo_outputs.py`.
+Additional reports and charts are generated by `simulation/ev_report.py` and `simulation/ems_report.py`.
 
 ### Summary Metrics
 
@@ -349,7 +337,7 @@ Additional reports and charts are generated by `ev_demo_outputs.py` and `integra
 
 ### Adding New Device Classes
 
-Device models are defined in `simulation_ems.py` and connected explicitly inside `run_minutes()`. There is no automatic device registry: adding a class also requires updating the simulation loop, power accounting, and outputs.
+Device models are defined in `simulation/ems_model.py` and connected explicitly inside `run_minutes()`. There is no automatic device registry: adding a class also requires updating the simulation loop, power accounting, and outputs.
 
 
 #### 1. Define parameters and state
@@ -504,7 +492,7 @@ Add equivalent fields for the new device, such as:
 - Actual electrical power.
 - Relevant temperature, capacity, or stored-energy state.
 
-Update `run_simulation_ems.py` for summary calculations and `integrated_demo_outputs.py` for relevant reports and plots.
+Update `simulation/ems_replay.py` for summary calculations and `simulation/ems_report.py` for relevant reports and plots.
 
 For one-minute records, calculate electrical energy by summing power and dividing by 60. For example:
 
@@ -523,7 +511,7 @@ Run commands from the **repository root** so paths beginning with `core/Data/` r
 
 ### Binary Charging Current Sweep
 
-**File:** `binary_charge_speed.py`
+**File:** `simulation/ev_binary_sweep.py`
 
 Tests which fixed Binary charging currents can keep up with the truck’s modeled delivery use while limiting additional grid purchases.
 
@@ -560,13 +548,13 @@ Fixed PV-threshold rules do not necessarily ensure solar covers charging power. 
 Default September and reduced-PV cases:
 
 ```bash
-uv run python -m core.binary_charge_speed
+uv run --project core python -m core.simulation.ev_binary_sweep
 ```
 
 Custom Sunday-to-Saturday week:
 
 ```bash
-uv run python -m core.binary_charge_speed \
+uv run --project core python -m core.simulation.ev_binary_sweep \
   --pv-xlsx path/to/solar-week.xlsx \
   --outdoor-csv path/to/temperatures.csv \
   --name october
@@ -575,7 +563,7 @@ uv run python -m core.binary_charge_speed \
 Repeated-weather tests:
 
 ```bash
-uv run python -m core.binary_charge_speed --weather-test
+uv run --project core python -m core.simulation.ev_binary_sweep --weather-test
 ```
 
 #### Outputs
@@ -614,7 +602,7 @@ The reported `ev_grid_percent` is an incremental comparison against that baselin
 
 ### Cooler Summary Analysis
 
-**File:** `cooler_analysis.py`
+**File:** `simulation/cooler_analysis.py`
 
 Creates a three-panel cooler report using an integrated simulation’s `summary.csv` and controller minute files:
 
@@ -627,14 +615,14 @@ An optional measured-energy reference adds simulated-versus-measured differences
 #### Running
 
 ```bash
-uv run python core/cooler_analysis.py \
+uv run --project core python -m core.simulation.cooler_analysis \
   results/integrated_simulation/week-2026-09-20/summary.csv
 ```
 
 Compare against measured cooler energy for the same period:
 
 ```bash
-uv run python core/cooler_analysis.py \
+uv run --project core python -m core.simulation.cooler_analysis \
   results/integrated_simulation/week-2026-09-20/summary.csv \
   --measured-cooler-kwh 42
 ```
@@ -642,7 +630,7 @@ uv run python core/cooler_analysis.py \
 Choose an output path:
 
 ```bash
-uv run python core/cooler_analysis.py \
+uv run --project core python -m core.simulation.cooler_analysis \
   results/integrated_simulation/week-2026-09-20/summary.csv \
   --output results/cooler_summary.png
 ```
@@ -679,7 +667,7 @@ Default output:
 
 ### Cooler Temperature Validation
 
-**File:** `cooler_validation.py`
+**File:** `simulation/cooler_validate.py`
 
 Compares measured cooler temperatures with a 30-day cooler simulation using:
 
@@ -709,7 +697,7 @@ Required outdoor-temperature columns:
 #### Running
 
 ```bash
-uv run python -m core.cooler_validation
+uv run --project core python -m core.simulation.cooler_validate
 ```
 
 The script displays:
@@ -720,7 +708,7 @@ The script displays:
 
 ### SolArk Model Validation
 
-**File:** `validate_model.py`
+**File:** `simulation/ems_validate.py`
 
 Compares real SolArk inverter records with:
 
@@ -732,13 +720,13 @@ The plotted comparison covers **September 20–26, 2026**.
 #### Running
 
 ```bash
-uv run python -m core.validate_model
+uv run --project core python -m core.simulation.ems_validate
 ```
 
 Include historical battery-to-EV discharge and charging taper:
 
 ```bash
-uv run python -m core.validate_model --battery-powers-ev
+uv run --project core python -m core.simulation.ems_validate --battery-powers-ev
 ```
 
 The optional case allows the tuned model’s battery to cover EV demand when discharge is permitted, including after 7:00 p.m., and adds reduced EV charging power near full SOC.
@@ -784,3 +772,14 @@ Terminal reports include:
 PID adjusts the current toward the available solar surplus using the five-minute EMS readings. MPC plans six five-minute steps using the current surplus as its forecast and limits requested current to the solar surplus. LQR + Chronos uses the median forecast from Chronos-Bolt and falls back to Staged until a fresh forecast is ready. These options use the live EMS cycle and keep the existing charger claim checks.
 
 For Chronos, point `EMS_CHRONOS_PYTHON` in `core/.env` at a separate Python environment with `chronos-forecasting` and CPU PyTorch installed. Point `EMS_CHRONOS_MODEL` at a local Chronos-Bolt checkpoint directory. The worker runs on CPU with local model files and starts forecasting after 32 recent samples.
+
+### Ventilation fan
+
+The Fan process shares Core's environment and reads CoolBot with the same client. It checks the room and the DS18B20 outdoor sensor every 30 seconds and controls the relay on GPIO23. Auto starts 1°F below the CoolBot setpoint when outdoors is at least 3°F cooler. When CoolBot uses the Otherwise target, the fan can start earlier at the Clean target. It stops 0.5°F below the start temperature, when outdoors is at most 1°F cooler, or when CoolBot is offline. Select On, Off, or Auto in the Portal.
+
+From the repository root, export the last 30 complete days of outdoor temperatures or request CoolBot history with these tools.
+
+```bash
+uv run --project core python -m core.tools.outdoor_history_export
+uv run --project core python -m core.tools.coolbot_history_export
+```
