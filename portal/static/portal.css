@@ -114,12 +114,11 @@ h3 { font-size: 1.08rem; }
 .badge.offline { color: var(--error-ink); background: var(--error-bg); }
 .badge.preview { color: var(--preview-ink); background: var(--preview-bg); }
 .status { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px 18px; padding: 13px 16px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); }
-.status > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: .875rem; }
+.status > div { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; gap: 6px; min-width: 0; font-size: .875rem; overflow-wrap: anywhere; }
 .status strong { font-weight: 650; }
-.service-detail { flex-basis: 100%; }
+.status-value { display: grid; justify-items: start; gap: 3px; }
 .pi-status h2 { grid-column: 1 / -1; font-size: .875rem; }
-.pi-status > div { display: grid; align-content: start; gap: 3px; font-variant-numeric: tabular-nums; }
-.pi-status > div span { overflow-wrap: anywhere; }
+.pi-status > div { font-variant-numeric: tabular-nums; }
 .monitoring-group + .monitoring-group { margin-top: clamp(40px, 5vw, 64px); }
 .monitoring-group > h2 { margin-bottom: 9px; }
 .metrics { display: grid; grid-template-columns: repeat(var(--metric-columns, 4), minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
@@ -237,7 +236,6 @@ fieldset { min-width: 0; margin: 14px 0 0; border: none; padding: 0; }
 @media (max-width: 400px) {
     .shell { width: calc(100% - 24px); }
     .metric { padding-inline: 10px; }
-    .status > div { display: grid; justify-items: start; }
 }
 
 .chart-viewport { position: relative; min-width: 0; cursor: crosshair; touch-action: pan-y; }

@@ -57,32 +57,47 @@
 <div id="monitoring" hx-get="{{ chart_url('monitoring') }}"
      hx-trigger="every 15s, refresh-monitoring" hx-swap="outerHTML" hx-sync="this:drop">
     <div class="status">
-        <div><strong>EMS service</strong><span class="badge {{ 'running' if ems_service == 'Running' }}">{{ ems_service }}</span></div>
         <div>
-            <strong>Fan service</strong><span class="badge {{ 'running' if fan_service == 'Running' }}">{{ fan_service }}</span>
-            {% if fan_mode_label %}<span class="service-detail muted">{{ fan_mode_label }}</span>{% endif %}
+            <strong>EMS service</strong>
+            <div class="status-value">
+                <span class="badge {{ 'running' if ems_service == 'Running' }}">{{ ems_service }}</span>
+            </div>
+        </div>
+        <div>
+            <strong>Fan service</strong>
+            <div class="status-value">
+                <span class="badge {{ 'running' if fan_service == 'Running' }}">{{ fan_service }}</span>
+                {% if fan_mode_label %}<span class="muted">{{ fan_mode_label }}</span>{% endif %}
+            </div>
         </div>
         <div>
             <strong>CoolBot</strong>
-            {% if coolbot_online is sameas true %}
-            <span class="badge running">Online</span>
-            <span class="service-detail muted">{{ coolbot_target_label }}</span>
-            {% elif coolbot_online is sameas false %}
-            <span class="badge offline">Offline</span>
-            {% else %}
-            <span class="badge">Unavailable</span>
-            {% endif %}
+            <div class="status-value">
+                {% if coolbot_online is sameas true %}
+                <span class="badge running">Online</span>
+                <span class="muted">{{ coolbot_target_label }}</span>
+                {% elif coolbot_online is sameas false %}
+                <span class="badge offline">Offline</span>
+                {% else %}
+                <span class="badge">Unavailable</span>
+                {% endif %}
+            </div>
         </div>
-        <div><strong>Telemetry</strong><span>{{ last_sample ~ ' ET' if last_sample else 'Waiting for data' }}{% if stale %} · Stale{% endif %}</span></div>
+        <div>
+            <strong>Telemetry</strong>
+            <span>{{ last_sample ~ ' ET' if last_sample else 'Waiting for data' }}{% if stale %} · Stale{% endif %}</span>
+        </div>
         <div>
             <strong>Outdoor temperature</strong>
-            <span>{% if outdoor %}{{ '%.1f' | format(outdoor.temp_f) }} °F{% else %}Unavailable{% endif %}</span>
-            {% if outdoor %}
-            {% if outdoor.estimated %}<span class="service-detail muted">Open-Meteo estimate</span>{% endif %}
-            <span class="service-detail muted">{{ 'Cached · ' if outdoor.cached else '' }}Last read
-                <time datetime="{{ outdoor_read_at.isoformat() }}">{{ outdoor_read_at.strftime('%b %d, %H:%M:%S %Z') }}</time>
-            </span>
-            {% endif %}
+            <div class="status-value">
+                <span>{% if outdoor %}{{ '%.1f' | format(outdoor.temp_f) }} °F{% else %}Unavailable{% endif %}</span>
+                {% if outdoor %}
+                {% if outdoor.estimated %}<span class="muted">Open-Meteo estimate</span>{% endif %}
+                <span class="muted">{{ 'Cached · ' if outdoor.cached else '' }}Last read
+                    <time datetime="{{ outdoor_read_at.isoformat() }}">{{ outdoor_read_at.strftime('%b %d, %H:%M:%S %Z') }}</time>
+                </span>
+                {% endif %}
+            </div>
         </div>
     </div>
     {% if reboot_message %}<p class="notice" role="status">{{ reboot_message }}</p>{% endif %}
