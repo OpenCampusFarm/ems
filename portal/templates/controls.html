@@ -11,7 +11,7 @@
             {% elif target == 'coolbot' %}
             <span class="badge">{{ mode_label(target, state.coolbot) }}</span>
             {% else %}
-            <span class="badge">Requested · {{ state[target] | title }}</span>
+            <span class="badge">Requested · {{ mode_label(target, state[target]) }}</span>
             {% endif %}
         </div>
         {% if target == 'fan' %}
@@ -31,7 +31,7 @@
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <fieldset>
                 <legend class="sr-only">{{ title }} mode</legend>
-                <div class="segments">
+                <div class="segments{{ ' charging-segments' if target == 'charging_policy' }}">
                     {% if target == 'charging_policy' %}
                     <button name="mode" value="manual" type="submit"
                             aria-pressed="{{ 'true' if manual_selected else 'false' }}">Manual</button>
@@ -57,7 +57,7 @@
 {% if state %}
 <div class="control-grid">
     {% set staged_levels = (staged_amps[:-1] | join(', ')) ~ ', and ' ~ staged_amps[-1] %}
-    {{ mode_card('charging_policy', 'EV charging policy', 'Manual requests ' ~ ev_max ~ ' A when selected. Binary requests 12 A. Staged selects from ' ~ staged_levels ~ ' A. Binary and Staged pause when estimated surplus solar is too low.') }}
+    {{ mode_card('charging_policy', 'EV charging policy', 'Manual requests ' ~ ev_max ~ ' A when selected. Binary requests 12 A. Staged selects from ' ~ staged_levels ~ ' A. MPC plans using current solar surplus. LQR + Chronos uses a solar forecast and falls back to Staged while the forecast is unavailable.') }}
     {% call mode_card('coolbot', 'CoolBot setpoints', 'Manual uses the setpoint you set on CoolBot. Auto adjusts it based on solar and grid carbon.') %}
         {% if state.coolbot == 'auto' %}
         <p class="muted" id="coolbot-rule">Auto uses the Clean energy target when solar reaches 500 W or grid carbon is below 1,400 lb CO₂/MWh. Set it at or below the Otherwise target.</p>

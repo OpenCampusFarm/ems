@@ -42,6 +42,7 @@ from Loads.openevse import get_status as get_ev_status
 from Loads.openevse import release_claim, set_charging
 from egauge_client import EGaugeClient
 from ev_current_policy import choose_ev_amps, excess_pv_watts
+from predictive_charging import PredictiveCharging
 from solArk_inverter import fetch_plant_data, fetch_workdata
 
 load_dotenv(Path(__file__).parent / ".env")
@@ -182,7 +183,7 @@ def apply_coolbot_target(energy_clean: bool, reported_setpoint: float | None) ->
         log.exception("[CoolBot] Unable to apply target settings")
 
 
-def run_ems_cycle(policy: str) -> None:
+def run_ems_cycle(policy: str, predictive: PredictiveCharging | None = None) -> None:
     power = get_power_data() or {}
 
     moer = get_grid_moer()
@@ -248,7 +249,7 @@ def run_ems_cycle(policy: str) -> None:
 
     surplus_w = (
         excess_pv_watts(pv_w, load_w, ev_data["power_w"])
-        if ev_data is not None and numeric(pv_w) and numeric(load_w) else 0.0
+        if ev_data is not None and numeric(pv_w) and numeric(load_w) else None
     )
     try:
         with ev_control_lock():
@@ -257,12 +258,23 @@ def run_ems_cycle(policy: str) -> None:
                 return
             manual = state["ev_manual_amps"]
             if ev_data is None and manual is None:
+                if predictive is not None:
+                    predictive.decide(policy, None, 0, moer, time.monotonic())
+                    predictive.previous = 0
                 log.info("[EV] OpenEVSE status unavailable — skipping automatic charging decision")
                 return
-            amps = choose_ev_amps(surplus_w, policy) if manual is None else manual
+            if manual is not None:
+                amps = manual
+            elif predictive is not None:
+                amps = predictive.decide(policy, surplus_w, ev_data["power_w"], moer, time.monotonic())
+            else:
+                amps = choose_ev_amps(surplus_w if surplus_w is not None else 0, policy)
             set_charging(amps > 0, amps)
-        log.info("[EV] %s requested %d A (estimated surplus solar %.0f W)",
-                 policy if manual is None else "manual", amps, surplus_w)
+            if predictive is not None:
+                predictive.previous = amps
+        log.info("[EV] %s requested %d A (estimated surplus solar %s)",
+                 policy if manual is None else "manual", amps,
+                 f"{surplus_w:.0f} W" if surplus_w is not None else "unavailable")
     except Exception as exc:
         log.error("[EV] Charging current request failed: %s", exc)
 
@@ -313,11 +325,12 @@ def main() -> None:
             signal.signal(sig, _handle_signal)
     log.info("[EMS] Starting up...")
     policy = state["charging_policy"]
+    predictive = PredictiveCharging(POLL_INTERVAL) if policy in ("lqr_chronos", "mpc") else None
     log.info("Campus Farm EMS starting — %s charging, poll every %ds", policy, POLL_INTERVAL)
     try:
         while not _stop.is_set():
             try:
-                run_ems_cycle(policy)
+                run_ems_cycle(policy, predictive)
                 if not _stop.is_set() and (workdata := fetch_workdata()) is not None:
                     record_solark_workdata(*workdata)
             except KeyboardInterrupt:

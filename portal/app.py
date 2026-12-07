@@ -48,7 +48,9 @@ CONTROL_LABELS = {"fan": "Fan mode", "charging_policy": "Charging policy", "cool
 
 
 def control_mode_label(target, mode):
-    return "Manual" if (target, mode) == ("coolbot", "off") else mode.title()
+    if (target, mode) == ("coolbot", "off"):
+        return "Manual"
+    return {"lqr_chronos": "LQR + Chronos", "mpc": "MPC"}.get(mode, mode.title())
 
 
 def diagnostic_field(key):
