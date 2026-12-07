@@ -251,8 +251,8 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         ems_service = "Preview" if demo else service_status("ems")
         chart_keys = ("range", "overview_range", "solark_range", "egauge_range", "carbon_range", "view")
         chart_query = {key: request.args[key] for key in chart_keys if key in request.args}
-        return render_template("index.html", controls=controls,
-                               monitoring=monitoring(reboot_message=reboot_message, ems_service=ems_service),
+        return render_template("index.html",
+                               monitoring=monitoring(reboot_message=reboot_message, ems_service=ems_service, controls=controls),
                                demo=demo, csrf=csrf_token(), ems_service=ems_service,
                                reboot_url=url_for("reboot_ems", **chart_query))
 
@@ -438,7 +438,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                         headers={"Content-Disposition": f'attachment; filename="{name}-{duration}.csv"'})
 
     @app.get("/monitoring")
-    def monitoring(*, reboot_message=None, ems_service=None):
+    def monitoring(*, reboot_message=None, ems_service=None, controls=None):
         shared_range = request.args.get("range", DEFAULT_PERIOD)
         if shared_range not in PERIODS:
             shared_range = DEFAULT_PERIOD
@@ -561,7 +561,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             ems_service = "Preview" if demo else service_status("ems")
         outdoor = read_outdoor() if read_outdoor else None
         return render_template(
-            "monitoring.html", latest=latest,
+            "monitoring.html", latest=latest, controls=controls,
             overview=build_chart(meter_rows["overview"], now, chart_periods["overview"], OVERVIEW_VIEW),
             overview_view=OVERVIEW_VIEW,
             solark=build_chart(meter_rows["solark"], now, chart_periods["solark"], solark_view), solark_view=solark_view,

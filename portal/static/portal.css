@@ -160,7 +160,7 @@ h3 { font-size: 1.08rem; }
 .plot svg { display: block; width: 100%; height: 184px; overflow: visible; }
 .plot line { stroke: var(--plot-guide); vector-effect: non-scaling-stroke; }
 .plot line.zero { stroke: var(--plot-zero); }
-.carbon-chart, #monitoring + .section-title { margin-top: clamp(40px, 5vw, 64px); }
+.carbon-chart { margin-top: clamp(40px, 5vw, 64px); }
 .carbon-chart .plot line.zero { stroke: var(--carbon); stroke-dasharray: 1 4; opacity: .65; }
 .plot polyline { fill: none; stroke: var(--accent); stroke-width: 2.3px; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
 .plot polyline.egauge_grid_w, .plot polyline.solark_grid_w { stroke-dasharray: 5 3; }

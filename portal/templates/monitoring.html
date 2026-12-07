@@ -116,6 +116,12 @@
     </section>
     {% if unavailable %}<p class="notice error" role="status">Telemetry is temporarily unavailable.</p>{% endif %}
     {% if stale %}<p class="notice">Showing the last recorded measurements. The EMS has not published a sample in over 12 minutes.</p>{% endif %}
+    <section id="equipment-controls" class="monitoring-group" aria-labelledby="controls-heading" hx-preserve>
+        {% if controls is not none %}
+        <h2 id="controls-heading">Controls</h2>
+        <div id="controller-cards">{{ controls | safe }}</div>
+        {% endif %}
+    </section>
     <section class="monitoring-group" aria-labelledby="overview-heading">
         <h2 id="overview-heading">Farm overview</h2>
         <div class="metrics">

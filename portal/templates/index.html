@@ -14,8 +14,6 @@
     </div>
     <p id="connection-error" class="notice error" role="alert" hidden>Request failed. Refresh the page to check the current state.</p>
     {{ monitoring | safe }}
-    <h2 class="section-title">Controls</h2>
-    <div id="controller-cards">{{ controls | safe }}</div>
     {% if not demo %}
     <footer class="portal-footer">
         <a id="environment-link" href="{{ url_for('environment_settings') }}"
