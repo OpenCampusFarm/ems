@@ -120,6 +120,7 @@ h3 { font-size: 1.08rem; }
 .status-badge { white-space: normal; }
 .pi-status h2 { grid-column: 1 / -1; font-size: .875rem; }
 .pi-status > div { font-variant-numeric: tabular-nums; }
+#equipment-controls { margin-top: clamp(24px, 3vw, 40px); }
 .monitoring-group + .monitoring-group { margin-top: clamp(40px, 5vw, 64px); }
 .monitoring-group > h2 { margin-bottom: 9px; }
 .metrics { display: grid; grid-template-columns: repeat(var(--metric-columns, 4), minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
