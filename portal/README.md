@@ -57,8 +57,12 @@ sudo systemctl restart ems.service
 
 Install `cloudflared` at `/usr/local/bin/cloudflared`. Save the tunnel token to `/home/pi/.config/campus-ems/cloudflared-token` with owner `pi` and permissions `0600`. Point the published hostname to `http://127.0.0.1:8080` and open the published URL over HTTPS. Supervisord starts the portal and the tunnel. [Shared supervisord config](../supervisord.conf)
 
+## Health check
+
+Supervisor restarts the Portal if its process exits. A separate watchdog also checks local HTTP every 20 seconds and restarts the Portal after three consecutive failures. Restart attempts are at least two minutes apart. The probe checks whether the web server responds, so a meter or internet outage does not trigger a Portal restart.
+
 ## Logs
 
 ```bash
-tail -f /tmp/ems_portal.log /tmp/ems_cloudflared.log
+tail -f /tmp/ems_portal.log /tmp/ems_portal_watchdog.log /tmp/ems_cloudflared.log
 ```

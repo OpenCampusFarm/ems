@@ -1,4 +1,4 @@
-"""Control the two allowed programs through the private supervisord socket."""
+"""Control the allowed programs through the private supervisord socket."""
 
 import http.client
 import socket
@@ -6,7 +6,7 @@ import time
 import xmlrpc.client
 
 SOCKET = "/run/campus-ems/supervisor.sock"
-PROGRAMS = {"fan": "fan", "ems": "core"}
+PROGRAMS = {"fan": "fan", "ems": "core", "portal": "portal"}
 STOPPED = {"STOPPED", "EXITED", "FATAL"}
 NOT_RUNNING = 70
 FAILED = 30

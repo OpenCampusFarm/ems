@@ -71,7 +71,8 @@ ems/
 │   │   └── power_chart.py               # Defines chart series, time ranges, and plot geometry
 │   ├── services/                        # Server-side control of managed services
 │   │   ├── __init__.py                  # Defines the service-control package
-│   │   └── ems_supervisor.py            # Reads Supervisor status and restarts managed services
+│   │   ├── ems_supervisor.py            # Reads Supervisor status and restarts managed services
+│   │   └── portal_watchdog.py           # Checks local HTTP and restarts an unresponsive Portal
 │   ├── static/                          # Browser scripts, styling, icons, and bundled dependencies
 │   │   ├── farm.png                     # Portal favicon
 │   │   ├── htmx.LICENSE                 # License for the bundled HTMX script
@@ -103,7 +104,7 @@ ems/
 ├── .gitignore                           # Ignores local credentials, databases, caches, and generated files
 ├── ems.service                          # systemd unit that starts Supervisor on the Raspberry Pi
 ├── ReadMe.md                            # Project overview, repository map, and deployment instructions
-├── supervisord.conf                     # Defines the Core, Fan, publisher, Tunnel, Portal, and updater services
+├── supervisord.conf                     # Defines the Core, Fan, publisher, Tunnel, Portal, watchdog, and updater services
 └── update.sh                            # Checks GitHub for updates and restarts EMS after a successful pull
 ```
 
@@ -132,6 +133,7 @@ This starts supervisord, which manages the following processes:
 | `fan`                 | Runs `core.devices.fan_control` as root in the Core environment     |
 | `dashboard_publisher` | Publishes power and carbon readings to the farm website |
 | `portal`              | Runs the operator web console                           |
+| `portal_watchdog`     | Restarts the Portal if local HTTP stops responding |
 | `updater`             | Polls GitHub every 2 min and restarts on new commits    |
 
 ## Databases

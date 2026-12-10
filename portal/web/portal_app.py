@@ -157,7 +157,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
 
     @app.before_request
     def require_login():
-        if request.endpoint not in ("static", "login") and not session.get("authenticated"):
+        if request.endpoint not in ("static", "login", "health_check") and not session.get("authenticated"):
             response = redirect(url_for("login"))
             if request.headers.get("HX-Request") == "true":
                 return "", 200, {"HX-Redirect": url_for("login")}
@@ -166,6 +166,10 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
     def login_page(error=None, status=200):
         return render_template("login.html", csrf=csrf_token(), demo=demo, error=error,
                                turnstile_site_key=turnstile_site_key), status
+
+    @app.get("/healthz")
+    def health_check():
+        return "", 204, {"X-EMS-Health": "portal"}
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
