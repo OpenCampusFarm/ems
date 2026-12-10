@@ -13,6 +13,7 @@
         {% if demo %}<span class="badge preview">Preview · Synthetic data</span>{% endif %}
     </div>
     <p id="connection-error" class="notice error" role="alert" hidden>Request failed. Refresh the page to check the current state.</p>
+    <p id="refresh-error" class="notice error" role="status" hidden>Live refresh failed. The Portal will retry automatically.</p>
     {{ monitoring | safe }}
     {% if not demo %}
     <footer class="portal-footer">

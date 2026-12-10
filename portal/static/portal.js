@@ -1,14 +1,36 @@
 const connectionAlert = document.getElementById("connection-error");
-if (connectionAlert) {
-    for (const event of ["htmx:sendError", "htmx:responseError", "htmx:timeout"]) {
-        document.body.addEventListener(event, () => { connectionAlert.hidden = false; });
-    }
-    document.body.addEventListener("htmx:afterRequest", ({ detail }) => {
-        if (detail.successful && detail.target.id === "controller-cards") {
-            connectionAlert.hidden = true;
+const refreshAlert = document.getElementById("refresh-error");
+if (connectionAlert && refreshAlert) {
+    const refresh = () => {
+        if (!document.hidden && navigator.onLine) {
             htmx.trigger("#monitoring", "refresh-monitoring");
         }
+    };
+    const isPoll = (element) => element?.id === "monitoring" || element?.id === "fan-auto-status";
+    const requestSource = (detail) => detail.requestConfig?.elt ?? detail.elt;
+
+    document.body.addEventListener("htmx:beforeRequest", (event) => {
+        if (isPoll(requestSource(event.detail)) && (document.hidden || !navigator.onLine)) {
+            event.preventDefault();
+        }
     });
+    for (const event of ["htmx:sendError", "htmx:responseError", "htmx:timeout"]) {
+        document.body.addEventListener(event, ({ detail }) => {
+            if (requestSource(detail)?.id === "monitoring") {
+                if (!document.hidden) refreshAlert.hidden = false;
+            } else if (!isPoll(requestSource(detail))) {
+                connectionAlert.hidden = false;
+            }
+        });
+    }
+    document.body.addEventListener("htmx:afterRequest", ({ detail }) => {
+        if (!detail.successful) return;
+        if (detail.target?.id === "monitoring") refreshAlert.hidden = true;
+        if (!isPoll(requestSource(detail))) connectionAlert.hidden = true;
+        if (detail.target?.id === "controller-cards") refresh();
+    });
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", refresh);
 }
 
 document.body.addEventListener("input", ({ target }) => {
