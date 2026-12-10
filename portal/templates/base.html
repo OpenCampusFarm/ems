@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"historyCacheSize":0,"timeout":140000}'>
-    <link rel="icon" href="{{ url_for('static', filename='farm.png') }}">
+    <link rel="icon" href="{{ url_for('static', path='farm.png') }}">
     <title>UM Campus Farm</title>
-    <script src="{{ url_for('static', filename='theme.js') }}"></script>
-    <link rel="stylesheet" href="{{ url_for('static', filename='portal.css') }}">
-    <script src="{{ url_for('static', filename='htmx.min.js') }}" defer></script>
-    <script src="{{ url_for('static', filename='portal.js') }}" defer></script>
+    <script src="{{ url_for('static', path='theme.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', path='portal.css') }}">
+    <script src="{{ url_for('static', path='htmx.min.js') }}" defer></script>
+    <script src="{{ url_for('static', path='portal.js') }}" defer></script>
 </head>
 <body>
     <header class="topbar">

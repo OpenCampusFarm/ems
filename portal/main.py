@@ -13,7 +13,7 @@ from portal.web.portal_app import create_app
 
 if __name__ == "__main__":
     from tempfile import TemporaryDirectory
-    from waitress import serve
+    from uvicorn import run
 
     logging.basicConfig(
         level=logging.INFO,
@@ -28,14 +28,13 @@ if __name__ == "__main__":
             data = Path(directory)
             telemetry = data / "telemetry.db"
             write_samples(telemetry)
-            serve(create_app(data / "system.db", telemetry, demo=True), host="127.0.0.1", port=8080,
-                  channel_timeout=150)
+            run(create_app(data / "system.db", telemetry, demo=True), host="127.0.0.1", port=8080)
     elif not sys.argv[1:]:
         monitor = CoolBotMonitor()
         outdoor_monitor = OutdoorMonitor()
         app = create_app(read_coolbot=monitor.read, read_outdoor=outdoor_monitor.read)
         monitor.start()
         outdoor_monitor.start()
-        serve(app, host="127.0.0.1", port=8080, channel_timeout=150)
+        run(app, host="127.0.0.1", port=8080, access_log=False, timeout_graceful_shutdown=10)
     else:
         sys.exit("Usage: python main.py [--demo]")

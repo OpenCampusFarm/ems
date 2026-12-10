@@ -8,7 +8,7 @@ import os
 import secrets
 import time
 from collections import deque
-from datetime import datetime, timedelta
+from datetime import datetime
 from http.client import HTTPException
 from pathlib import Path
 from threading import Lock
@@ -16,12 +16,18 @@ from xmlrpc.client import Error as RPCError
 
 import requests
 from dotenv import load_dotenv
-from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
+from fastapi import Depends, FastAPI, HTTPException as RouteError, Request, Response
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from starlette.datastructures import FormData
 from sqlalchemy.exc import SQLAlchemyError
 
 from portal.monitoring.coolbot_monitor import STALE_SECONDS
 from portal.monitoring.pi_monitor import PiMonitor
 from portal.services.ems_supervisor import restart_program, service_info, service_status
+from portal.web.environment_settings import register_environment_settings
+from portal.web.portal_http import portal_url, read_form, register_http_middleware
 
 from core.devices.fan_status import read_auto_fan_status
 from portal.monitoring.power_chart import (
@@ -84,8 +90,18 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
     portal_dir = Path(__file__).resolve().parents[1]
     load_dotenv(portal_dir / ".env")
 
-    app = Flask(__name__, template_folder=str(portal_dir / "templates"),
-                static_folder=str(portal_dir / "static"))
+    app = FastAPI(default_response_class=HTMLResponse, docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount("/static", StaticFiles(directory=portal_dir / "static"), name="static")
+    templates = Environment(loader=FileSystemLoader(portal_dir / "templates"),
+                            autoescape=select_autoescape())
+
+    def url_for(name, **values):
+        return portal_url(app, name, **values)
+
+    templates.globals["url_for"] = url_for
+
+    def render_template(name, **context):
+        return templates.get_template(name).render(**context)
     username = os.environ.get("PORTAL_USERNAME", "campusfarm")
     password = os.environ.get("PORTAL_PASSWORD", "")
     secret_key = os.environ.get("PORTAL_SECRET_KEY", "")
@@ -115,15 +131,6 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         if read_pi is None:
             read_pi = PiMonitor(telemetry.parent).read
 
-    app.config.update(
-        SECRET_KEY=secret_key,
-        SESSION_COOKIE_SECURE=not demo,
-        SESSION_COOKIE_HTTPONLY=True,
-        SESSION_COOKIE_SAMESITE="Strict",
-        PERMANENT_SESSION_LIFETIME=timedelta(days=60),
-        SESSION_REFRESH_EACH_REQUEST=False,
-        MAX_CONTENT_LENGTH=4096,
-    )
     turnstile_site_key = "" if demo else os.getenv("PORTAL_TURNSTILE_SITE_KEY", "").strip()
     turnstile_secret_key = "" if demo else os.getenv("PORTAL_TURNSTILE_SECRET_KEY", "").strip()
     if bool(turnstile_site_key) != bool(turnstile_secret_key):
@@ -132,54 +139,35 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
     attempts = deque()
     login_lock = Lock()
 
-    @app.after_request
-    def headers(response):
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        turnstile_csp = (
-            " https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com"
-            if turnstile_site_key and request.endpoint == "login" else ""
-        )
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; style-src 'self'; script-src 'self'" + turnstile_csp
-            + "; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
-        )
-        return response
+    register_http_middleware(app, secret_key, secure=not demo, turnstile_enabled=bool(turnstile_site_key))
 
-    def csrf_token():
-        if "csrf" not in session:
-            session["csrf"] = secrets.token_urlsafe(32)
-        return session["csrf"]
+    def csrf_token(request):
+        if "csrf" not in request.session:
+            request.session["csrf"] = secrets.token_urlsafe(32)
+        return request.session["csrf"]
 
-    def verify_csrf():
-        if not hmac.compare_digest(csrf_token().encode(), request.form.get("csrf", "").encode()):
-            abort(403)
+    def verify_csrf(request, form):
+        if not hmac.compare_digest(csrf_token(request).encode(), form.get("csrf", "").encode()):
+            raise RouteError(403)
 
-    @app.before_request
-    def require_login():
-        if request.endpoint not in ("static", "login", "health_check") and not session.get("authenticated"):
-            response = redirect(url_for("login"))
-            if request.headers.get("HX-Request") == "true":
-                return "", 200, {"HX-Redirect": url_for("login")}
-            return response
-
-    def login_page(error=None, status=200):
-        return render_template("login.html", csrf=csrf_token(), demo=demo, error=error,
-                               turnstile_site_key=turnstile_site_key), status
+    def login_page(request, error=None, status=200):
+        return HTMLResponse(render_template("login.html", csrf=csrf_token(request), demo=demo, error=error,
+                                            turnstile_site_key=turnstile_site_key), status_code=status)
 
     @app.get("/healthz")
     def health_check():
-        return "", 204, {"X-EMS-Health": "portal"}
+        return Response(status_code=204, headers={"X-EMS-Health": "portal"})
 
-    @app.route("/login", methods=["GET", "POST"])
-    def login():
+    @app.get("/login")
+    @app.post("/login")
+    def login(request: Request, form: FormData = Depends(read_form)):
         error = None
         if request.method == "POST":
-            verify_csrf()
+            verify_csrf(request, form)
             if turnstile_site_key:
-                token = request.form.get("cf-turnstile-response", "")
+                token = form.get("cf-turnstile-response", "")
                 if not token or len(token) > 2048:
-                    return login_page("Complete the verification and try again.", 400)
+                    return login_page(request, "Complete the verification and try again.", 400)
                 try:
                     result = requests.post(
                         "https://challenges.cloudflare.com/turnstile/v0/siteverify",
@@ -190,38 +178,38 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                     verification = result.json()
                 except (requests.RequestException, ValueError):
                     log.warning("[Portal] Turnstile verification unavailable")
-                    return login_page("Verification is temporarily unavailable. Try again.", 503)
+                    return login_page(request, "Verification is temporarily unavailable. Try again.", 503)
                 if (not isinstance(verification, dict) or verification.get("success") is not True
                         or verification.get("hostname") != turnstile_hostname
                         or verification.get("action") != "login"):
-                    return login_page("Verification did not pass. Try again.", 400)
+                    return login_page(request, "Verification did not pass. Try again.", 400)
             with login_lock:
                 now = time.monotonic()
                 while attempts and now - attempts[0] >= 60:
                     attempts.popleft()
                 if len(attempts) >= 8:
-                    return login_page("Too many attempts. Try again in one minute.", 429)
-                valid_user = hmac.compare_digest(request.form.get("username", "").encode(), username.encode())
-                valid_password = hmac.compare_digest(request.form.get("password", "").encode(), password.encode())
+                    return login_page(request, "Too many attempts. Try again in one minute.", 429)
+                valid_user = hmac.compare_digest(form.get("username", "").encode(), username.encode())
+                valid_password = hmac.compare_digest(form.get("password", "").encode(), password.encode())
                 if valid_user and valid_password:
                     attempts.clear()
-                    session.clear()
-                    session["authenticated"] = True
-                    session.permanent = True
-                    csrf_token()
+                    request.session.clear()
+                    request.session["authenticated"] = True
+                    request.session["_permanent"] = True
+                    csrf_token(request)
                     log.info("[Portal] Operator signed in")
-                    return redirect(url_for("index"), code=303)
+                    return RedirectResponse(url_for("index"), status_code=303)
                 attempts.append(now)
                 log.warning("[Portal] Sign-in rejected")
             error = "Check your username and password."
-        return login_page(error)
+        return login_page(request, error)
 
     @app.post("/logout")
-    def logout():
-        verify_csrf()
-        session.clear()
+    def logout(request: Request, form: FormData = Depends(read_form)):
+        verify_csrf(request, form)
+        request.session.clear()
         log.info("[Portal] Operator signed out")
-        return redirect(url_for("login"), code=303)
+        return RedirectResponse(url_for("login"), status_code=303)
 
     def auto_fan_label(pid):
         on = read_auto_fan_status(pid) if pid else None
@@ -229,14 +217,14 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             return "Auto · Status unavailable"
         return "Auto · On" if on else "Auto · Off"
 
-    @app.get("/fan/status")
+    @app.get("/fan/status", response_class=PlainTextResponse)
     def fan_auto_status():
         if demo:
             return "Auto · Off"
         status, pid = service_info("fan")
         return auto_fan_label(pid if status == "Running" else None)
 
-    def controller_cards(message=None, error=None, *, current_only=False):
+    def controller_cards(request, message=None, error=None, *, current_only=False):
         try:
             state = read_state(database)
         except (OSError, ValueError, SQLAlchemyError):
@@ -248,31 +236,33 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                                fan_status=fan_auto_status() if not current_only and state and state["fan"] == "auto" else None,
                                coolbot_min=COOLBOT_MIN_F, coolbot_max=COOLBOT_MAX_F,
                                ev_min=EV_MIN_A, ev_max=EV_MAX_A,
-                               csrf=csrf_token(), message=message, error=None if current_only else error,
+                               csrf=csrf_token(request), message=message, error=None if current_only else error,
                                current_error=error if current_only else None)
 
-    def dashboard_page(controls, *, reboot_message=None):
+    def dashboard_page(request, controls, *, reboot_message=None):
         ems_service = "Preview" if demo else service_status("ems")
         chart_keys = ("range", "overview_range", "solark_range", "egauge_range", "carbon_range", "view")
-        chart_query = {key: request.args[key] for key in chart_keys if key in request.args}
-        return render_template("index.html",
-                               monitoring=monitoring(reboot_message=reboot_message, ems_service=ems_service, controls=controls),
-                               demo=demo, csrf=csrf_token(), ems_service=ems_service,
+        chart_query = {key: request.query_params[key] for key in chart_keys if key in request.query_params}
+        monitoring_html = render_monitoring(
+            request, reboot_message=reboot_message, ems_service=ems_service, controls=controls,
+        )
+        return render_template("index.html", monitoring=monitoring_html,
+                               demo=demo, csrf=csrf_token(request), ems_service=ems_service,
                                reboot_url=url_for("reboot_ems", **chart_query))
 
-    def controls_response(message=None, error=None):
-        cards = controller_cards(message, error)
+    def controls_response(request, message=None, error=None):
+        cards = controller_cards(request, message, error)
         if request.headers.get("HX-Request") == "true":
             return cards
-        return dashboard_page(cards)
+        return dashboard_page(request, cards)
 
     @app.get("/")
-    def index():
-        return dashboard_page(controller_cards())
+    def index(request: Request):
+        return dashboard_page(request, controller_cards(request))
 
     @app.post("/ems/reboot")
-    def reboot_ems():
-        verify_csrf()
+    def reboot_ems(request: Request, form: FormData = Depends(read_form)):
+        verify_csrf(request, form)
         message = "EMS service restarted."
         try:
             with database.with_name(database.name + ".lock").open("a") as lock_file:
@@ -289,39 +279,39 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             message = "Could not confirm the EMS restart. Check the service status."
 
         if request.headers.get("HX-Request") == "true":
-            return monitoring(reboot_message=message)
-        return dashboard_page(controller_cards(), reboot_message=message)
+            return render_monitoring(request, reboot_message=message)
+        return dashboard_page(request, controller_cards(request), reboot_message=message)
 
     @app.post("/coolbot/targets")
-    def set_coolbot_targets():
-        verify_csrf()
+    def set_coolbot_targets(request: Request, form: FormData = Depends(read_form)):
+        verify_csrf(request, form)
         try:
-            clean_f = int(request.form.get("clean_f", ""))
-            other_f = int(request.form.get("other_f", ""))
+            clean_f = int(form.get("clean_f", ""))
+            other_f = int(form.get("other_f", ""))
         except ValueError:
-            return controls_response(error="Enter both CoolBot temperatures in whole degrees Fahrenheit.")
+            return controls_response(request, error="Enter both CoolBot temperatures in whole degrees Fahrenheit.")
         try:
             save_coolbot_targets(clean_f, other_f, database)
         except ValueError as error:
-            return controls_response(error=str(error))
+            return controls_response(request, error=str(error))
         except (OSError, SQLAlchemyError):
             log.exception("[Portal] Unable to save CoolBot targets")
-            return controls_response(error="Could not save the CoolBot targets.")
+            return controls_response(request, error="Could not save the CoolBot targets.")
         log.info("[Portal] CoolBot targets saved: clean=%d°F, otherwise=%d°F", clean_f, other_f)
-        return controls_response(message="CoolBot targets saved. Auto uses them on the next EMS cycle.")
+        return controls_response(request, message="CoolBot targets saved. Auto uses them on the next EMS cycle.")
 
-    @app.post("/mode/<target>")
-    def set_mode(target):
-        mode = request.form.get("mode")
+    @app.post("/mode/{target}")
+    def set_mode(target: str, request: Request, form: FormData = Depends(read_form)):
+        mode = form.get("mode")
         if target == "charging_policy" and mode == "manual":
-            verify_csrf()
+            verify_csrf(request, form)
             error = request_ev_current(EV_MAX_A)
             if error:
-                return controls_response(error=error)
-            return controls_response(message=f"Manual charging requested at {EV_MAX_A} A.")
+                return controls_response(request, error=error)
+            return controls_response(request, message=f"Manual charging requested at {EV_MAX_A} A.")
         if target not in MODES or mode not in MODES[target]:
-            abort(400)
-        verify_csrf()
+            raise RouteError(400)
+        verify_csrf(request, form)
         label = CONTROL_LABELS[target]
         display_mode = control_mode_label(target, mode)
 
@@ -329,7 +319,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             with database.with_name(database.name + ".lock").open("a") as lock_file:
                 fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 if not save_mode(target, mode, database):
-                    return controls_response(message=f"{label} is already set to {display_mode}.")
+                    return controls_response(request, message=f"{label} is already set to {display_mode}.")
                 if target in RESTART_MODES:
                     try:
                         if not demo:
@@ -337,16 +327,16 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                         mark_applied(target, database)
                     except (OSError, ValueError, HTTPException, RPCError, SQLAlchemyError):
                         log.exception("[Portal] Unable to apply %s %s", label, mode)
-                        return controls_response(error=f"{label} was saved. The process change could not be confirmed. Retry to apply it.")
+                        return controls_response(request, error=f"{label} was saved. The process change could not be confirmed. Retry to apply it.")
         except BlockingIOError:
-            return controls_response(error="A mode change is in progress. Try again shortly.")
+            return controls_response(request, error="A mode change is in progress. Try again shortly.")
         except (OSError, SQLAlchemyError):
             log.exception("[Portal] Unable to save %s %s", label, mode)
-            return controls_response(error=f"Could not save {label.lower()}.")
+            return controls_response(request, error=f"Could not save {label.lower()}.")
         log.info("[Portal] %s applied: %s", label, mode)
         if target == "coolbot" and mode == "auto":
-            return controls_response(message="CoolBot Auto selected. The EMS uses your targets on its next cycle.")
-        return controls_response(message=f"{label} applied: {display_mode}.")
+            return controls_response(request, message="CoolBot Auto selected. The EMS uses your targets on its next cycle.")
+        return controls_response(request, message=f"{label} applied: {display_mode}.")
 
     def request_ev_current(amps):
         try:
@@ -371,23 +361,23 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         return None
 
     @app.post("/charging/current")
-    def set_ev_current():
-        verify_csrf()
-        mode = request.form.get("mode")
+    def set_ev_current(request: Request, form: FormData = Depends(read_form)):
+        verify_csrf(request, form)
+        mode = form.get("mode")
         if mode == "pause":
             error = request_ev_current(0)
         elif mode == "minimum":
             error = request_ev_current(EV_MIN_A)
         else:
             try:
-                amps = int(request.form.get("amps", ""))
+                amps = int(form.get("amps", ""))
             except ValueError:
                 error = f"Choose a current between {EV_MIN_A} and {EV_MAX_A} A."
             else:
                 error = request_ev_current(amps)
         if request.headers.get("HX-Request") == "true":
-            return controller_cards(error=error, current_only=True)
-        return controls_response(error=error)
+            return controller_cards(request, error=error, current_only=True)
+        return controls_response(request, error=error)
 
     def read_chart(range_key, view, now, *, meter_cache=None):
         legacy_path = None if demo else legacy
@@ -409,17 +399,17 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         latest, rows = meter_cache[period]
         return period, rows, latest
 
-    def selected_solark_view():
-        view = request.args.get("view", "power")
+    def selected_solark_view(request):
+        view = request.query_params.get("view", "power")
         return view if view in SOLARK_VIEWS else "power"
 
-    @app.get("/monitoring/<chart>.csv")
-    def download_csv(chart):
-        range_key = request.args.get("range", DEFAULT_PERIOD)
+    @app.get("/monitoring/{chart}.csv")
+    def download_csv(chart: str, request: Request):
+        range_key = request.query_params.get("range", DEFAULT_PERIOD)
         if range_key not in PERIODS:
-            abort(400, "Unknown chart time range.")
+            raise RouteError(400, "Unknown chart time range.")
         now = time.time()
-        view_key = selected_solark_view() if chart == "solark" else None
+        view_key = selected_solark_view(request) if chart == "solark" else None
         try:
             if view_key is not None:
                 name, view = f"solark-{view_key}", SOLARK_VIEWS[view_key]
@@ -430,27 +420,26 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                     "carbon": ("estimated-co2-avoided", CARBON_VIEW),
                 }
                 if chart not in exports:
-                    abort(404)
+                    raise RouteError(404)
                 name, view = exports[chart]
             period, rows, _ = read_chart(range_key, view, now)
         except (OSError, SQLAlchemyError, ValueError):
             log.exception("[Portal] Could not export %s chart", chart)
-            abort(503, "Telemetry is temporarily unavailable.")
+            raise RouteError(503, "Telemetry is temporarily unavailable.")
 
         duration = period.label.lower().replace(" ", "-")
-        return Response(chart_csv(rows, period, view), content_type="text/csv; charset=utf-8",
+        return Response(chart_csv(rows, period, view), media_type="text/csv",
                         headers={"Content-Disposition": f'attachment; filename="{name}-{duration}.csv"'})
 
-    @app.get("/monitoring")
-    def monitoring(*, reboot_message=None, ems_service=None, controls=None):
-        shared_range = request.args.get("range", DEFAULT_PERIOD)
+    def render_monitoring(request, *, reboot_message=None, ems_service=None, controls=None):
+        shared_range = request.query_params.get("range", DEFAULT_PERIOD)
         if shared_range not in PERIODS:
             shared_range = DEFAULT_PERIOD
         ranges = {}
         for chart in ("overview", "solark", "egauge", "carbon"):
-            selected = request.args.get(f"{chart}_range", shared_range)
+            selected = request.query_params.get(f"{chart}_range", shared_range)
             ranges[chart] = selected if selected in PERIODS else shared_range
-        selected_view = selected_solark_view()
+        selected_view = selected_solark_view(request)
         solark_view = SOLARK_VIEWS[selected_view]
         now = time.time()
         chart_periods = {chart: PERIODS[key] for chart, key in ranges.items()}
@@ -578,12 +567,15 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             pi=read_pi(),
             ems_service=ems_service, update_header=update_header,
             fan_service=fan_service, fan_mode_label=fan_mode_label,
-            coolbot_target_label=coolbot_target_label, reboot_message=reboot_message, csrf=csrf_token(),
+            coolbot_target_label=coolbot_target_label, reboot_message=reboot_message, csrf=csrf_token(request),
             numeric=numeric,
         )
-    from portal.web.environment_settings import register_environment_settings
 
-    register_environment_settings(app, csrf_token, verify_csrf, demo=demo)
+    @app.get("/monitoring")
+    def monitoring(request: Request):
+        return render_monitoring(request)
+
+    register_environment_settings(app, csrf_token, verify_csrf, render_template, demo=demo)
 
     log.info("[Portal] Initialized in %s mode", "demo" if demo else "production")
     return app

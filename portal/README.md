@@ -1,6 +1,6 @@
 # portal
 
-Flask and HTMX console for monitoring and controlling the Campus Farm EMS.
+FastAPI, Uvicorn, and HTMX console for monitoring and controlling the Campus Farm EMS.
 
 ## Controls
 

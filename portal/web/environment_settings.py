@@ -1,5 +1,6 @@
 """Authenticated editor for a fixed set of deployment settings."""
 
+import logging
 from io import StringIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -7,7 +8,12 @@ from threading import Lock
 
 from dotenv import dotenv_values, set_key
 from dotenv.parser import parse_stream
-from flask import abort, render_template, request
+from fastapi import Depends, HTTPException, Request
+from starlette.datastructures import FormData
+
+from portal.web.portal_http import read_form
+
+log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
 FIELDS = {
@@ -67,21 +73,21 @@ def save_environment(path, updates):
             staged.unlink(missing_ok=True)
 
 
-def register_environment_settings(app, csrf_token, verify_csrf, *, demo=False):
+def register_environment_settings(app, csrf_token, verify_csrf, render_template, *, demo=False):
     lock = Lock()
 
-    @app.route("/settings/environment", methods=["GET", "POST"])
-    def environment_settings():
+    @app.get("/settings/environment")
+    @app.post("/settings/environment")
+    def environment_settings(request: Request, form: FormData = Depends(read_form)):
         if demo:
-            abort(404)
-        section = request.args.get("section", "portal")
+            raise HTTPException(404)
+        section = request.query_params.get("section", "portal")
         if section not in FIELDS:
-            abort(404)
+            raise HTTPException(404)
         source = None
         if request.method == "POST":
-            request.max_content_length = 64 * 1024
-            verify_csrf()
-            source = request.form.get("environment", "")
+            verify_csrf(request, form)
+            source = form.get("environment", "")
         keys = FIELDS[section]
         path = ROOT / section / ".env"
         message = error = None
@@ -104,16 +110,16 @@ def register_environment_settings(app, csrf_token, verify_csrf, *, demo=False):
                     source = None
                     message = "Settings saved." if updates else "No changes to save."
                     if updates:
-                        app.logger.info("Operator saved %s environment settings", section)
+                        log.info("Operator saved %s environment settings", section)
         except ValueError as exc:
             error = str(exc)
         except (OSError, UnicodeError):
-            app.logger.warning("Could not read or save %s environment settings", section)
+            log.warning("Could not read or save %s environment settings", section)
             error = "Could not read or save settings. Check the file permissions."
         if source is None:
             source = "\n".join(f"{key}={quote_value(values.get(key) or '')}" for key in keys)
         return render_template(
             "environment_settings.html", section=section, source=source,
-            csrf=csrf_token(), message=message, error=error,
+            csrf=csrf_token(request), message=message, error=error,
             fragment=request.headers.get("HX-Request") == "true",
         )

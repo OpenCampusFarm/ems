@@ -62,7 +62,7 @@ ems/
 │   └── README.md                        # Core setup, control rules, and simulation guide
 ├── docs/                                # Assets used by repository documentation
 │   └── farm-energy-portal.png           # Full-page screenshot of the farm portal
-├── portal/                              # Flask and HTMX operator console
+├── portal/                              # FastAPI and HTMX operator console
 │   ├── monitoring/                      # Device status polling and chart preparation
 │   │   ├── __init__.py                  # Defines the monitoring package
 │   │   ├── coolbot_monitor.py           # Polls CoolBot and tracks reading freshness
@@ -90,11 +90,12 @@ ems/
 │   │   ├── monitoring.html              # Status panels, metric cards, charts, and CSV links
 │   │   ├── reading_chart.html           # Reusable chart markup and tooltip data
 │   │   └── reboot_ems.html              # Reboot EMS button and confirmation form
-│   ├── web/                             # Flask routes, settings editor, and demo data
+│   ├── web/                             # FastAPI routes, settings editor, and demo data
 │   │   ├── __init__.py                  # Defines the Portal web package
 │   │   ├── environment_settings.py      # Validates and saves supported environment settings
-│   │   ├── portal_app.py                # Configures Flask, authentication, dashboard routes, and controls
-│   │   └── portal_demo.py               # Generates synthetic data for the local Portal preview
+│   │   ├── portal_app.py                # Configures FastAPI, authentication, dashboard routes, and controls
+│   │   ├── portal_demo.py               # Generates synthetic data for the local Portal preview
+│   │   └── portal_http.py               # Handles HTTP forms, sessions, and response headers
 │   ├── .env.example                     # Example login, session, and Turnstile settings
 │   ├── main.py                          # Starts the production portal or an isolated local demo
 │   ├── pyproject.toml                   # Defines Portal dependencies
