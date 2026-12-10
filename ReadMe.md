@@ -72,6 +72,7 @@ ems/
 │   ├── services/                        # Server-side control of managed services
 │   │   ├── __init__.py                  # Defines the service-control package
 │   │   ├── ems_supervisor.py            # Reads Supervisor status and restarts managed services
+│   │   ├── portal_runtime.py            # Shares monitor readings and login limits across workers
 │   │   └── portal_watchdog.py           # Checks local HTTP and restarts an unresponsive Portal
 │   ├── static/                          # Browser scripts, styling, icons, and bundled dependencies
 │   │   ├── farm.png                     # Portal favicon

@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import secrets
+import sqlite3
 import time
 from collections import deque
 from datetime import datetime
@@ -86,7 +87,8 @@ def chart_csv(rows, period, view):
 
 
 def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
-               legacy=LEGACY_TELEMETRY, read_coolbot=None, read_outdoor=None, read_pi=None):
+               legacy=LEGACY_TELEMETRY, read_coolbot=None, read_outdoor=None, read_pi=None,
+               record_login_attempt=None):
     portal_dir = Path(__file__).resolve().parents[1]
     load_dotenv(portal_dir / ".env")
 
@@ -136,8 +138,22 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
     if bool(turnstile_site_key) != bool(turnstile_secret_key):
         raise RuntimeError("Configure both Portal Turnstile keys.")
     turnstile_hostname = os.getenv("PORTAL_TURNSTILE_HOSTNAME", "farm.shian.fun")
-    attempts = deque()
-    login_lock = Lock()
+    if record_login_attempt is None:
+        attempts = deque()
+        login_lock = Lock()
+
+        def record_login_attempt(valid):
+            with login_lock:
+                now = time.monotonic()
+                while attempts and now - attempts[0] >= 60:
+                    attempts.popleft()
+                if len(attempts) >= 8:
+                    return False
+                if valid:
+                    attempts.clear()
+                else:
+                    attempts.append(now)
+                return True
 
     register_http_middleware(app, secret_key, secure=not demo, turnstile_enabled=bool(turnstile_site_key))
 
@@ -183,24 +199,24 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                         or verification.get("hostname") != turnstile_hostname
                         or verification.get("action") != "login"):
                     return login_page(request, "Verification did not pass. Try again.", 400)
-            with login_lock:
-                now = time.monotonic()
-                while attempts and now - attempts[0] >= 60:
-                    attempts.popleft()
-                if len(attempts) >= 8:
-                    return login_page(request, "Too many attempts. Try again in one minute.", 429)
-                valid_user = hmac.compare_digest(form.get("username", "").encode(), username.encode())
-                valid_password = hmac.compare_digest(form.get("password", "").encode(), password.encode())
-                if valid_user and valid_password:
-                    attempts.clear()
-                    request.session.clear()
-                    request.session["authenticated"] = True
-                    request.session["_permanent"] = True
-                    csrf_token(request)
-                    log.info("[Portal] Operator signed in")
-                    return RedirectResponse(url_for("index"), status_code=303)
-                attempts.append(now)
-                log.warning("[Portal] Sign-in rejected")
+            valid_user = hmac.compare_digest(form.get("username", "").encode(), username.encode())
+            valid_password = hmac.compare_digest(form.get("password", "").encode(), password.encode())
+            valid = valid_user and valid_password
+            try:
+                allowed = record_login_attempt(valid)
+            except sqlite3.Error:
+                log.exception("[Portal] Shared login limiter unavailable")
+                return login_page(request, "Sign in is temporarily unavailable. Try again.", 503)
+            if not allowed:
+                return login_page(request, "Too many attempts. Try again in one minute.", 429)
+            if valid:
+                request.session.clear()
+                request.session["authenticated"] = True
+                request.session["_permanent"] = True
+                csrf_token(request)
+                log.info("[Portal] Operator signed in")
+                return RedirectResponse(url_for("index"), status_code=303)
+            log.warning("[Portal] Sign-in rejected")
             error = "Check your username and password."
         return login_page(request, error)
 

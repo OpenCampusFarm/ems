@@ -1,10 +1,10 @@
 """Authenticated editor for a fixed set of deployment settings."""
 
+import fcntl
 import logging
 from io import StringIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from threading import Lock
 
 from dotenv import dotenv_values, set_key
 from dotenv.parser import parse_stream
@@ -74,8 +74,6 @@ def save_environment(path, updates):
 
 
 def register_environment_settings(app, csrf_token, verify_csrf, render_template, *, demo=False):
-    lock = Lock()
-
     @app.get("/settings/environment")
     @app.post("/settings/environment")
     def environment_settings(request: Request, form: FormData = Depends(read_form)):
@@ -93,7 +91,8 @@ def register_environment_settings(app, csrf_token, verify_csrf, render_template,
         message = error = None
         values = {}
         try:
-            with lock:
+            with path.with_name(".env.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
                 if path.exists():
                     values = dotenv_values(path, interpolate=False)
                 if source is not None:

@@ -1,6 +1,6 @@
 # portal
 
-FastAPI, Uvicorn, and HTMX console for monitoring and controlling the Campus Farm EMS.
+FastAPI, Uvicorn, and HTMX console for monitoring and controlling the Campus Farm EMS. Production runs two workers. The parent polls CoolBot and outdoor temperature once, and both workers share those readings and the login limit.
 
 ## Controls
 
