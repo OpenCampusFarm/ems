@@ -3,8 +3,8 @@ OpenEVSE charger control over the local HTTP API (mDNS: http://openevse.local).
 
 Charging is controlled with the *EVSE Claim* API (soft control). A claim made
 through the HTTP API has priority 500. The charger's LCD and web UI use the
-manual override at priority 1000. Resuming a pause from the Portal clears that
-override after setting the new charging current.
+manual override at priority 1000. Portal adjustments clear the override after
+the EMS claim is confirmed. The EMS loop preserves an on-site pause.
 
   POST   /claims/<client_id>   {"state": "active" | "disabled", "auto_release": true}
                               Active claims can also specify "charge_current" in amps.
@@ -22,7 +22,7 @@ import time
 import requests
 from dotenv import load_dotenv
 
-from core.control.ev_charge import MIN_CURRENT_AMPS, claim_body
+from core.control.ev_charge import claim_body
 
 load_dotenv(Path(__file__).parent.parent / ".env")
 
@@ -66,25 +66,6 @@ def _read_claim() -> dict | None:
             return None
         raise
     return claim if isinstance(claim, dict) else None
-
-
-def get_requested_current() -> int | None:
-    """Read the EMS claim or the charger's pilot current when no rate is claimed."""
-    try:
-        claim = _read_claim()
-        if claim is not None:
-            if claim.get("state") == "disabled":
-                return 0
-            amps = claim.get("charge_current")
-            if type(amps) is int and amps >= MIN_CURRENT_AMPS:
-                return amps
-
-        status = _request("GET", "/status", timeout=3).json()
-        pilot = status.get("pilot") if isinstance(status, dict) else None
-        return pilot if type(pilot) is int and pilot >= MIN_CURRENT_AMPS else None
-    except requests.RequestException as error:
-        log.warning("[EV] Unable to read requested current: %s", error)
-        return None
 
 
 def get_status(*, timeout=TIMEOUT) -> dict | None:
@@ -148,28 +129,44 @@ def set_charging(enabled: bool, amps: int | None = None) -> dict:
     raise last_error
 
 
-def resume_charging(amps: int) -> None:
-    """Resume at the requested rate and release the charger's manual override."""
+def _read_manual_override() -> dict | None:
     try:
-        override = _request("GET", "/override", timeout=3).json()
+        override = _request("GET", "/override", timeout=CLAIM_TIMEOUT).json()
     except requests.HTTPError as error:
-        if error.response is None or error.response.status_code != 404:
-            raise
-        override = {}
+        if error.response is not None and error.response.status_code == 404:
+            return None
+        raise
+    if override is None:
+        return None
     if not isinstance(override, dict):
         raise requests.RequestException("Unexpected OpenEVSE manual override response")
+    if override.get("state") in (None, "null") and not (override.get("charge_current") or override.get("max_current")):
+        return None
+    return override
 
-    try:
-        # Have the new EMS rate in place before releasing the higher-priority override.
-        set_charging(True, amps)
-        if override:
-            _request("DELETE", "/override", timeout=3)
-    except requests.RequestException:
+
+def clear_manual_override(*, preserve_pause: bool = False) -> bool:
+    """Release the manual override after confirming the replacement EMS claim."""
+    for attempt in range(1, CLAIM_ATTEMPTS + 1):
         try:
-            set_charging(False)
-        except requests.RequestException:
-            log.exception("[EV] Unable to restore the pause after a failed resume")
-        raise
+            override = _read_manual_override()
+            if override is None or (preserve_pause and override.get("state") == "disabled"):
+                return False
+            try:
+                _request("DELETE", "/override", timeout=CLAIM_TIMEOUT)
+            except requests.HTTPError as error:
+                if error.response is None or error.response.status_code != 404:
+                    raise
+            if _read_manual_override() is None:
+                return True
+            last_error = requests.RequestException("OpenEVSE manual override is still active")
+        except requests.RequestException as error:
+            last_error = error
+        if attempt < CLAIM_ATTEMPTS:
+            log.warning("[EV] Manual override release not confirmed (attempt %d/%d): %s",
+                        attempt, CLAIM_ATTEMPTS, last_error)
+            time.sleep(CLAIM_RETRY_DELAY)
+    raise last_error
 
 
 def release_claim() -> None:
