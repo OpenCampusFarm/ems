@@ -2,7 +2,9 @@
 {% macro meter_card(key, label, value, unit, source=None) %}
 <div class="panel metric {{ key }}">
     <span>{{ label }}</span>
-    {% if numeric(value) and source %}
+    {% if caller is defined %}
+    <span class="metric-detail">{{ caller() }}</span>
+    {% elif numeric(value) and source %}
     <span class="metric-detail">{{ source }}</span>
     {% endif %}
     <div class="metric-reading">
@@ -125,8 +127,13 @@
     <section class="monitoring-group" aria-labelledby="overview-heading">
         <h2 id="overview-heading">Farm overview</h2>
         <div class="metrics">
-            {{ meter_card('ev_current_a', 'OpenEVSE charge current',
-                          latest.get('ev_current_a') if latest.get('ev_current_a_source') in [none, 'OpenEVSE'] else none, 'A') }}
+            {% call meter_card('ev_current_a', 'OpenEVSE charge current', evse_current, 'A') %}
+                {% if evse_read_at %}
+                Last read <time datetime="{{ evse_read_at.isoformat() }}">{{ evse_read_at.strftime('%b %d, %H:%M:%S %Z') }}</time>
+                {% else %}
+                No recent OpenEVSE reading
+                {% endif %}
+            {% endcall %}
             <div class="panel metric watttime">
                 <span>WattTime MOER</span>
                 {% if numeric(latest.get('moer')) %}

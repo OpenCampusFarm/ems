@@ -1,6 +1,6 @@
 # portal
 
-FastAPI, Uvicorn, and HTMX console for monitoring and controlling the Campus Farm EMS. Production runs two workers. The parent polls CoolBot and outdoor temperature once, and both workers share those readings and the login limit.
+FastAPI, Uvicorn, and HTMX console for monitoring and controlling the Campus Farm EMS. Both workers share the parent process's device readings and the login limit. The OpenEVSE card shows measured current, polled every 15 seconds, and the time of the last read.
 
 ## Controls
 

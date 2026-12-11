@@ -11,6 +11,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from portal.monitoring.coolbot_monitor import CoolBotMonitor
+from portal.monitoring.evse_monitor import EVSEMonitor
 from portal.monitoring.outdoor_monitor import OutdoorMonitor
 from portal.services.portal_runtime import PortalRuntime
 from portal.web.portal_app import create_app
@@ -22,13 +23,14 @@ log = logging.getLogger(__name__)
 def create_worker_app():
     runtime = PortalRuntime(Path(os.environ[RUNTIME_PATH]))
     return create_app(read_coolbot=runtime.read_coolbot, read_outdoor=runtime.read_outdoor,
+                      read_evse=runtime.read_evse,
                       record_login_attempt=runtime.record_login_attempt)
 
 
-def publish_readings(runtime, monitor, outdoor_monitor, stop):
-    previous = (None, None)
+def publish_readings(runtime, monitor, outdoor_monitor, evse_monitor, stop):
+    previous = (None, None, None)
     while not stop.is_set():
-        readings = (monitor.read(), outdoor_monitor.read())
+        readings = (monitor.read(), outdoor_monitor.read(), evse_monitor.read())
         if readings != previous:
             try:
                 runtime.publish(*readings)
@@ -63,10 +65,12 @@ if __name__ == "__main__":
             os.environ[RUNTIME_PATH] = str(runtime.path)
             monitor = CoolBotMonitor()
             outdoor_monitor = OutdoorMonitor()
+            evse_monitor = EVSEMonitor()
             monitor.start()
             outdoor_monitor.start()
+            evse_monitor.start()
             stop = Event()
-            publisher = Thread(target=publish_readings, args=(runtime, monitor, outdoor_monitor, stop),
+            publisher = Thread(target=publish_readings, args=(runtime, monitor, outdoor_monitor, evse_monitor, stop),
                                name="monitor-sharing", daemon=True)
             publisher.start()
             try:

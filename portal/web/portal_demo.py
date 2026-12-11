@@ -6,6 +6,7 @@ from datetime import datetime
 from itertools import chain
 
 from portal.monitoring.coolbot_monitor import CoolBotReading
+from portal.monitoring.evse_monitor import EVSEReading
 from portal.monitoring.outdoor_monitor import OutdoorReading
 from portal.monitoring.pi_monitor import PiReading
 from portal.monitoring.power_chart import FARM_TIME
@@ -49,6 +50,11 @@ def sample_coolbot():
 
 def sample_outdoor():
     return OutdoorReading(42.1, False, time.time())
+
+
+def sample_evse():
+    now = time.time()
+    return EVSEReading(_sample(now)["ev_current_a"], now)
 
 
 def sample_pi():

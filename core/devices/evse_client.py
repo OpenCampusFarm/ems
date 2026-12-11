@@ -87,10 +87,10 @@ def get_requested_current() -> int | None:
         return None
 
 
-def get_status() -> dict | None:
+def get_status(*, timeout=TIMEOUT) -> dict | None:
     """Return the charger status, or None if it can't be read."""
     try:
-        raw = _request("GET", "/status").json()
+        raw = _request("GET", "/status", timeout=timeout).json()
         state = raw.get("state")
         try:
             milliamps = float(raw["amp"])
@@ -104,7 +104,7 @@ def get_status() -> dict | None:
             "current_a": milliamps / 1000 if isfinite(milliamps) and milliamps >= 0 else None,
             "power_w": float(raw.get("power", 0) or 0),
         }
-        log.info(
+        log.debug(
             "OpenEVSE state=%s connected=%s power=%.0fW",
             state,
             status["connected"],

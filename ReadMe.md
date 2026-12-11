@@ -66,6 +66,7 @@ ems/
 │   ├── monitoring/                      # Device status polling and chart preparation
 │   │   ├── __init__.py                  # Defines the monitoring package
 │   │   ├── coolbot_monitor.py           # Polls CoolBot and tracks reading freshness
+│   │   ├── evse_monitor.py              # Polls OpenEVSE for measured charging current
 │   │   ├── outdoor_monitor.py           # Polls outdoor temperature and handles cached readings
 │   │   ├── pi_monitor.py                # Reads Raspberry Pi CPU, memory, disk, and uptime metrics
 │   │   └── power_chart.py               # Defines chart series, time ranges, and plot geometry

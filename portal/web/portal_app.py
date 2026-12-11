@@ -25,6 +25,7 @@ from starlette.datastructures import FormData
 from sqlalchemy.exc import SQLAlchemyError
 
 from portal.monitoring.coolbot_monitor import STALE_SECONDS
+from portal.monitoring.evse_monitor import EVSE_STALE_SECONDS
 from portal.monitoring.pi_monitor import PiMonitor
 from portal.services.ems_supervisor import restart_program, service_info, service_status
 from portal.web.environment_settings import register_environment_settings
@@ -87,7 +88,7 @@ def chart_csv(rows, period, view):
 
 
 def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
-               legacy=LEGACY_TELEMETRY, read_coolbot=None, read_outdoor=None, read_pi=None,
+               legacy=LEGACY_TELEMETRY, read_coolbot=None, read_outdoor=None, read_pi=None, read_evse=None,
                record_login_attempt=None):
     portal_dir = Path(__file__).resolve().parents[1]
     load_dotenv(portal_dir / ".env")
@@ -109,12 +110,14 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
     secret_key = os.environ.get("PORTAL_SECRET_KEY", "")
     valid_secret = len(secret_key) >= 32 and not secret_key.startswith("replace-with-")
     if demo:
-        from portal.web.portal_demo import sample_coolbot, sample_outdoor, sample_pi
+        from portal.web.portal_demo import sample_coolbot, sample_evse, sample_outdoor, sample_pi
 
         if read_coolbot is None:
             read_coolbot = sample_coolbot
         if read_outdoor is None:
             read_outdoor = sample_outdoor
+        if read_evse is None:
+            read_evse = sample_evse
         if read_pi is None:
             read_pi = sample_pi
         if not password or password.startswith("replace-with-"):
@@ -557,6 +560,8 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
         if ems_service is None:
             ems_service = "Preview" if demo else service_status("ems")
         outdoor = read_outdoor() if read_outdoor else None
+        evse = read_evse() if read_evse else None
+        evse_fresh = evse is not None and now - evse.ts <= EVSE_STALE_SECONDS
         return render_template(
             "monitoring.html", latest=latest, controls=controls,
             overview=build_chart(meter_rows["overview"], now, chart_periods["overview"], OVERVIEW_VIEW),
@@ -580,6 +585,8 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             coolbot_room_read=coolbot_room_read,
             outdoor=outdoor,
             outdoor_read_at=datetime.fromtimestamp(outdoor.ts, FARM_TIME) if outdoor else None,
+            evse_current=evse.current_a if evse_fresh else None,
+            evse_read_at=datetime.fromtimestamp(evse.ts, FARM_TIME) if evse_fresh else None,
             pi=read_pi(),
             ems_service=ems_service, update_header=update_header,
             fan_service=fan_service, fan_mode_label=fan_mode_label,

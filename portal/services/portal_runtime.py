@@ -6,6 +6,7 @@ import time
 from contextlib import closing
 
 from portal.monitoring.coolbot_monitor import CoolBotReading
+from portal.monitoring.evse_monitor import EVSEReading
 from portal.monitoring.outdoor_monitor import OutdoorReading
 
 LOGIN_WINDOW = 60
@@ -24,8 +25,8 @@ class PortalRuntime:
                 CREATE TABLE login_failures (attempted_at REAL NOT NULL);
             """)
 
-    def publish(self, coolbot, outdoor):
-        snapshot = json.dumps([coolbot, outdoor])
+    def publish(self, coolbot, outdoor, evse):
+        snapshot = json.dumps([coolbot, outdoor, evse])
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("INSERT OR REPLACE INTO readings VALUES (1, ?)", (snapshot,))
 
@@ -40,6 +41,9 @@ class PortalRuntime:
 
     def read_outdoor(self):
         return self._read(1, OutdoorReading)
+
+    def read_evse(self):
+        return self._read(2, EVSEReading)
 
     def record_login_attempt(self, valid):
         with closing(sqlite3.connect(self.path)) as db, db:
