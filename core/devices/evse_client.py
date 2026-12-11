@@ -98,6 +98,7 @@ def get_status(*, timeout=TIMEOUT) -> dict | None:
             milliamps = -1.0
         status = {
             "state": state,
+            "controller_online": all(raw.get(key) not in (0, "0") for key in ("rapi_connected", "evse_connected")),
             "connected": bool(raw.get("vehicle"))
             or state in (STATE_CONNECTED, STATE_CHARGING),
             "charging": state == STATE_CHARGING,

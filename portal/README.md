@@ -2,6 +2,8 @@
 
 FastAPI, Uvicorn, and HTMX console for monitoring and controlling the Campus Farm EMS. Both workers share the parent process's device readings and the login limit. The OpenEVSE card shows measured current, polled every 15 seconds, and the time of the last read.
 
+The top status row shows the live OpenEVSE state, including faults such as over temperature or an offline connection.
+
 ## Controls
 
 - **Fan** selects Off, On, or Auto. In Auto, the badge shows the current relay state.

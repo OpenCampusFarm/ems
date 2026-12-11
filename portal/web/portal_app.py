@@ -25,7 +25,7 @@ from starlette.datastructures import FormData
 from sqlalchemy.exc import SQLAlchemyError
 
 from portal.monitoring.coolbot_monitor import STALE_SECONDS
-from portal.monitoring.evse_monitor import EVSE_STALE_SECONDS
+from portal.monitoring.evse_monitor import EVSE_STALE_SECONDS, evse_badge
 from portal.monitoring.pi_monitor import PiMonitor
 from portal.services.ems_supervisor import restart_program, service_info, service_status
 from portal.web.environment_settings import register_environment_settings
@@ -561,7 +561,9 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             ems_service = "Preview" if demo else service_status("ems")
         outdoor = read_outdoor() if read_outdoor else None
         evse = read_evse() if read_evse else None
-        evse_fresh = evse is not None and now - evse.ts <= EVSE_STALE_SECONDS
+        if evse is not None and now - evse.ts > EVSE_STALE_SECONDS:
+            evse = None
+        evse_label, evse_badge_class = evse_badge(evse)
         return render_template(
             "monitoring.html", latest=latest, controls=controls,
             overview=build_chart(meter_rows["overview"], now, chart_periods["overview"], OVERVIEW_VIEW),
@@ -585,8 +587,9 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             coolbot_room_read=coolbot_room_read,
             outdoor=outdoor,
             outdoor_read_at=datetime.fromtimestamp(outdoor.ts, FARM_TIME) if outdoor else None,
-            evse_current=evse.current_a if evse_fresh else None,
-            evse_read_at=datetime.fromtimestamp(evse.ts, FARM_TIME) if evse_fresh else None,
+            evse_label=evse_label, evse_badge_class=evse_badge_class,
+            evse_current=evse.current_a if evse else None,
+            evse_read_at=datetime.fromtimestamp(evse.ts, FARM_TIME) if evse and numeric(evse.current_a) else None,
             pi=read_pi(),
             ems_service=ems_service, update_header=update_header,
             fan_service=fan_service, fan_mode_label=fan_mode_label,

@@ -11,6 +11,7 @@ from portal.monitoring.outdoor_monitor import OutdoorReading
 from portal.monitoring.pi_monitor import PiReading
 from portal.monitoring.power_chart import FARM_TIME
 from core.database.telemetry_store import DAY, record_equipment_carbon, record_samples, record_solark_workdata
+from core.devices.evse_client import STATE_CHARGING, STATE_NOT_CONNECTED
 
 
 def _sample(stamp):
@@ -54,7 +55,8 @@ def sample_outdoor():
 
 def sample_evse():
     now = time.time()
-    return EVSEReading(_sample(now)["ev_current_a"], now)
+    current = _sample(now)["ev_current_a"]
+    return EVSEReading(current, now, STATE_CHARGING if current else STATE_NOT_CONNECTED)
 
 
 def sample_pi():
