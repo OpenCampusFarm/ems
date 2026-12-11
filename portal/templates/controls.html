@@ -56,14 +56,14 @@
 {% if message %}<p class="notice" role="status">{{ message }}</p>{% endif %}
 {% if state %}
 <div class="control-grid">
-    {% call mode_card('charging_policy', 'EV charging policy', 'Manual starts at ' ~ ev_max ~ ' A.') %}
-        <p class="muted"><strong>Binary</strong> charges at 12 A when there’s enough extra solar and pauses otherwise.</p>
-        <p class="muted"><strong>Staged</strong> can start at 6 A and speed up as more extra solar becomes available.</p>
-        <p class="muted"><strong>PID, LQR + Chronos, and MPC</strong> keep requested charging power below current solar production and pause when there isn’t enough extra solar.</p>
-        <p class="muted"><strong>In a five-day simulation</strong></p>
-        <p class="muted"><strong>PID</strong> charged the truck about as much as the basic solar-only strategy.</p>
-        <p class="muted"><strong>LQR + Chronos</strong> used the least grid power of these three and delivered less charge. It uses Staged when a forecast is unavailable.</p>
-        <p class="muted"><strong>MPC</strong> charged the truck about as much as PID while drawing less from the grid.</p>
+    {% call mode_card('charging_policy', 'EV charging policy', 'Manual starts at ' ~ ev_max ~ ' A. You can change the charging speed, and the truck can use grid power.') %}
+        <p class="muted"><strong>Binary</strong> charges at a fixed 12 A when enough solar is left over. It pauses when there isn’t.</p>
+        <p class="muted"><strong>Staged</strong> adjusts in 6 A steps as available solar changes. It pauses if there’s too little solar for 6 A.</p>
+        <p class="muted"><strong>Solar limit for PID, LQR + Chronos, and MPC.</strong> The system requests fewer watts for the truck than the solar panels are producing. If the farm’s other equipment leaves too little solar to charge at 6 A, charging pauses.</p>
+        <p class="muted"><strong>PID</strong> adjusts the charging speed using the latest power readings.</p>
+        <p class="muted"><strong>LQR + Chronos</strong> can slow charging when the solar forecast drops. It uses Staged if the forecast is unavailable.</p>
+        <p class="muted"><strong>MPC</strong> plans 30 minutes ahead using the solar power available right now.</p>
+        <p class="muted"><strong>Earlier simulation.</strong> MPC delivered about the same charge as PID and used less grid energy. LQR + Chronos used the least grid energy of the three and delivered less charge.</p>
     {% endcall %}
     {% call mode_card('coolbot', 'CoolBot setpoints', 'Manual uses the setpoint you set on CoolBot. Auto adjusts it based on solar and grid carbon.') %}
         {% if state.coolbot == 'auto' %}
