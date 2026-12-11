@@ -3,8 +3,8 @@ OpenEVSE charger control over the local HTTP API (mDNS: http://openevse.local).
 
 Charging is controlled with the *EVSE Claim* API (soft control). A claim made
 through the HTTP API has priority 500. The charger's LCD and web UI use the
-manual override at priority 1000. Portal adjustments clear the override after
-the EMS claim is confirmed. The EMS loop preserves an on-site pause.
+manual override at priority 1000. EMS current changes and explicit Portal
+requests clear the override before applying the requested current.
 
   POST   /claims/<client_id>   {"state": "active" | "disabled", "auto_release": true}
                               Active claims can also specify "charge_current" in amps.
@@ -146,7 +146,7 @@ def _read_manual_override() -> dict | None:
 
 
 def clear_manual_override(*, preserve_pause: bool = False) -> bool:
-    """Release the manual override after confirming the replacement EMS claim."""
+    """Release the charger's manual override and verify it is gone."""
     for attempt in range(1, CLAIM_ATTEMPTS + 1):
         try:
             override = _read_manual_override()
@@ -167,6 +167,18 @@ def clear_manual_override(*, preserve_pause: bool = False) -> bool:
                         attempt, CLAIM_ATTEMPTS, last_error)
             time.sleep(CLAIM_RETRY_DELAY)
     raise last_error
+
+
+def apply_ems_current(amps: int, *, preserve_pause_if_unchanged: bool = True) -> None:
+    """Keep an EMS claim in place while clearing overrides before a change."""
+    previous = _read_claim() or {}
+    previous_amps = {"disabled": 0, "active": previous.get("charge_current")}.get(previous.get("state"))
+    # Releasing an override must not expose the default rate or an older, higher rate.
+    if type(previous_amps) is not int or (previous_amps > amps and _read_manual_override() is not None):
+        set_charging(False)
+    if clear_manual_override(preserve_pause=preserve_pause_if_unchanged and previous_amps == amps):
+        log.info("[EV] Cleared OpenEVSE Manual override before requesting %d A", amps)
+    set_charging(amps > 0, amps)
 
 
 def release_claim() -> None:

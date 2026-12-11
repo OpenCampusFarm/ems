@@ -30,7 +30,7 @@ from core.database.telemetry_store import numeric, record_solark_workdata
 
 from core.devices.coolbot_client import change_setpoint, get_coolbot_temp, get_room_temp
 from core.devices.evse_client import get_status as get_ev_status
-from core.devices.evse_client import clear_manual_override, release_claim, set_charging
+from core.devices.evse_client import apply_ems_current, release_claim
 from core.devices.egauge_client import EGaugeClient
 from core.control.ev_charge import choose_ev_amps, excess_pv_watts, solar_current_limit
 from core.control.ev_predictive_charge import PredictiveCharging
@@ -264,14 +264,9 @@ def run_ems_cycle(policy: str, predictive: PredictiveCharging | None = None) -> 
                                          max_amps=max_amps)
             else:
                 amps = choose_ev_amps(surplus_w if surplus_w is not None else 0, policy)
-            set_charging(amps > 0, amps)
+            apply_ems_current(amps)
             if predictive is not None:
                 predictive.previous = amps
-            try:
-                if clear_manual_override(preserve_pause=True):
-                    log.info("[EV] Cleared OpenEVSE Manual override")
-            except requests.RequestException as exc:
-                log.warning("[EV] Requested %d A but could not confirm override release: %s", amps, exc)
         log.info("[EV] %s requested %d A (estimated surplus solar %s)",
                  policy if manual is None else "manual", amps,
                  f"{surplus_w:.0f} W" if surplus_w is not None else "unavailable")

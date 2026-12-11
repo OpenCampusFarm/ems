@@ -132,7 +132,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
             "Set PORTAL_PASSWORD and a random PORTAL_SECRET_KEY of at least 32 characters in portal/.env"
         )
     if not demo:
-        from core.devices.evse_client import clear_manual_override, set_charging
+        from core.devices.evse_client import apply_ems_current
         if read_pi is None:
             read_pi = PiMonitor(telemetry.parent).read
 
@@ -364,12 +364,7 @@ def create_app(database=DATABASE, telemetry=TELEMETRY_DB, demo=False, *,
                 with ev_control_lock(database):
                     with edit_ev_current(amps, database):
                         if not demo:
-                            set_charging(amps > 0, amps)
-                            try:
-                                clear_manual_override()
-                            except requests.RequestException:
-                                log.exception("[Portal] OpenEVSE accepted %d A but override release was not confirmed", amps)
-                                return "Request saved. Could not confirm that the OpenEVSE Manual override cleared."
+                            apply_ems_current(amps, preserve_pause_if_unchanged=False)
             log.info("[Portal] Manual EV charging requested %d A", amps)
         except BlockingIOError:
             return "A mode change is in progress. Try again shortly."

@@ -82,7 +82,7 @@ Charging is controlled through an **EVSE claim**:
 - A zero requested current disables charging.
 - On shutdown, the EMS attempts to release its claim and return control to the charger.
 
-The HTTP API claim has priority **500**, below the charger’s LCD/web UI manual override at priority **1000**. The Portal clears that override after confirming each explicit charge or pause request. The EMS loop clears manual charging overrides and honors a pause set on the charger.
+The HTTP API claim has priority **500**, below the charger’s LCD/web UI manual override at priority **1000**. The EMS verifies that the override is clear before requesting a different current. It honors a pause set on the charger when the requested current stays the same. The Portal also verifies that the override is clear before applying each explicit charge or pause request.
 
 CoolBot and EV control operations use their respective control locks when reading settings and issuing commands.
 
