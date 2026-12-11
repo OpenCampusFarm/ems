@@ -91,12 +91,14 @@
         </div>
         <div>
             <strong>Telemetry</strong>
-            <span>{{ last_sample ~ ' ET' if last_sample else 'Waiting for data' }}{% if stale %} · Stale{% endif %}</span>
+            <div class="status-value">
+                <span class="status-reading">{{ last_sample ~ ' ET' if last_sample else 'Waiting for data' }}{% if stale %} · Stale{% endif %}</span>
+            </div>
         </div>
         <div>
             <strong>Outdoor temperature</strong>
             <div class="status-value">
-                <span>{% if outdoor %}{{ '%.1f' | format(outdoor.temp_f) }} °F{% else %}Unavailable{% endif %}</span>
+                <span class="status-reading">{% if outdoor %}{{ '%.1f' | format(outdoor.temp_f) }} °F{% else %}Unavailable{% endif %}</span>
                 {% if outdoor %}
                 {% if outdoor.estimated %}<span class="muted">Open-Meteo estimate</span>{% endif %}
                 <span class="muted">{{ 'Cached · ' if outdoor.cached else '' }}Last read
