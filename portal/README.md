@@ -10,7 +10,7 @@ The top status row shows the live OpenEVSE state, including faults such as over 
 - **Charging policy** selects Manual, Binary, Staged, PID, LQR + Chronos, or MPC. Selecting Manual requests 48 A. Use the slider to request 6–48 A or select Pause charging. Select an automatic policy to resume EMS-controlled charging.
 - **CoolBot setpoints** selects Manual or Auto. Manual uses the setpoint you set on CoolBot. Auto uses the saved Clean energy and Otherwise targets. [Core decision logic](../core/README.md#decision-logic)
 
-Settings live in `system.db`. The defaults are Fan Auto, CoolBot Auto, and Staged charging. Charts read up to 3,650 days of history from `telemetry.db`.
+Settings live in `system.db`. The defaults are Fan Auto, CoolBot Auto, and MPC charging. Charts read up to 3,650 days of history from `telemetry.db`.
 
 The CO₂ chart uses WattTime. Ventilation compares four fans in Auto with AC providing the same cooling. Set `CARBON_FAN_POWER_W` in `core/.env` to replace the assumed 124 W total. EV charging compares the solar share of charging with grid power. CoolBot automation compares cooling demand with a fixed 38°F setpoint while the fans are off. Stationary battery estimates the effect of reduced grid purchases during discharge between local sunset and sunrise.
 

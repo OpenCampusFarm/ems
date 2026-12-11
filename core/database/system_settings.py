@@ -20,7 +20,7 @@ EV_MIN_A = MIN_CURRENT_AMPS
 EV_MAX_A = EV_STAGED_AMPS[-1]
 DEFAULTS = {
     "fan": "auto",
-    "charging_policy": "staged",
+    "charging_policy": "mpc",
     "coolbot": "auto",
     "coolbot_clean_f": 45,
     "coolbot_other_f": 50,
@@ -86,7 +86,8 @@ def _initialize(path):
             with sqlite_engine(temporary).begin() as db:
                 db.exec_driver_sql("BEGIN IMMEDIATE")
                 db.exec_driver_sql(SCHEMA)
-                db.execute(SETTINGS.insert().values(id=1, fan=DEFAULTS["fan"]))
+                db.execute(SETTINGS.insert().values(id=1, fan=DEFAULTS["fan"],
+                                                    advanced_charging_policy=DEFAULTS["charging_policy"]))
             try:
                 os.link(temporary, path)
             except FileExistsError:
@@ -109,6 +110,9 @@ def _edit_state(path):
         for name, definition in ADDED_COLUMNS.items():
             if name not in columns:
                 db.exec_driver_sql(f"ALTER TABLE system ADD COLUMN {name} {definition}")
+        if "charging_policy" not in columns:
+            db.execute(SETTINGS.update().where(SYSTEM_ROW, SETTINGS.c.advanced_charging_policy.is_(None))
+                       .values(advanced_charging_policy=DEFAULTS["charging_policy"]))
         if "coolbot" not in columns:
             db.exec_driver_sql("UPDATE system SET coolbot = 'off' WHERE ems = 'off'")
         yield db
