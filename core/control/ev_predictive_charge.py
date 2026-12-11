@@ -18,9 +18,9 @@ MAX_AMPS = EV_STAGED_AMPS[-1]
 WORKER = Path(__file__).with_name("chronos_forecast.py")
 
 
-def plan_mpc(surplus, previous, moer):
+def plan_mpc(surplus, previous, moer, *, max_amps=MAX_AMPS):
     """Optimize 30 minutes with persistent surplus and marginal emissions."""
-    ceiling = min(MAX_AMPS, math.floor(max(surplus, 0) / EV_CHARGER_VOLTS))
+    ceiling = min(max_amps, math.floor(max(surplus, 0) / EV_CHARGER_VOLTS))
     actions = (0, *range(MIN_CURRENT_AMPS, ceiling + 1))
     carbon_weight = min(max(moer, 0) / 1400, 2) if moer is not None and math.isfinite(moer) else 1
     switching_weight = 0.4 + 0.2 * carbon_weight
@@ -62,8 +62,8 @@ class PredictiveCharging:
         self.python = os.getenv("EMS_CHRONOS_PYTHON")
         self.model = os.getenv("EMS_CHRONOS_MODEL")
 
-    def pid(self, surplus, actual_w, now):
-        target = min(MAX_AMPS * EV_CHARGER_VOLTS, max(0, surplus)) if surplus is not None else 0
+    def pid(self, surplus, actual_w, now, *, max_amps=MAX_AMPS):
+        target = min(max_amps * EV_CHARGER_VOLTS, max(0, surplus)) if surplus is not None else 0
         ceiling = math.floor(target / EV_CHARGER_VOLTS)
         if ceiling < MIN_CURRENT_AMPS or not math.isfinite(actual_w):
             self.pid_integral = 0.0
@@ -86,13 +86,13 @@ class PredictiveCharging:
         self.pid_error, self.pid_at = error, now
         return math.floor(limited)
 
-    def decide(self, policy, surplus, actual_w, moer, now):
+    def decide(self, policy, surplus, actual_w, moer, now, *, max_amps=MAX_AMPS):
         if policy == "pid":
-            return self.pid(surplus, actual_w, now)
+            return self.pid(surplus, actual_w, now, max_amps=max_amps)
         if policy == "mpc":
             if surplus is None:
                 return 0
-            return plan_mpc(surplus, self.previous, moer)
+            return plan_mpc(surplus, self.previous, moer, max_amps=max_amps)
 
         if surplus is None or (self.observed_at is not None and
                                now - self.observed_at > 1.5 * self.interval):
@@ -118,11 +118,11 @@ class PredictiveCharging:
             self.pending = self.executor.submit(forecast, tuple(self.context), self.python, self.model)
         if prediction is None or not math.isfinite(actual_w):
             log.info("[EV] Chronos forecast unavailable; using Staged")
-            return choose_ev_amps(surplus)
+            return choose_ev_amps(min(surplus, max_amps * EV_CHARGER_VOLTS))
 
         # Replay feedback gain for measured EV power and the last command.
         # Use the forecast only to lower the reference against measured surplus.
-        ceiling = min(MAX_AMPS, math.floor(max(surplus, 0) / EV_CHARGER_VOLTS))
+        ceiling = min(max_amps, math.floor(max(surplus, 0) / EV_CHARGER_VOLTS))
         target = min(ceiling * EV_CHARGER_VOLTS, prediction)
         if target < MIN_CURRENT_AMPS * EV_CHARGER_VOLTS:
             return 0

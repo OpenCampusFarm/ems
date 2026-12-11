@@ -32,7 +32,7 @@ from core.devices.coolbot_client import change_setpoint, get_coolbot_temp, get_r
 from core.devices.evse_client import get_status as get_ev_status
 from core.devices.evse_client import release_claim, set_charging
 from core.devices.egauge_client import EGaugeClient
-from core.control.ev_charge import choose_ev_amps, excess_pv_watts
+from core.control.ev_charge import choose_ev_amps, excess_pv_watts, solar_current_limit
 from core.control.ev_predictive_charge import PredictiveCharging
 from core.devices.solark_client import fetch_plant_data, fetch_workdata
 
@@ -240,7 +240,7 @@ def run_ems_cycle(policy: str, predictive: PredictiveCharging | None = None) -> 
 
     surplus_w = (
         excess_pv_watts(pv_w, load_w, ev_data["power_w"])
-        if ev_data is not None and numeric(pv_w) and numeric(load_w) else None
+        if ev_data is not None and numeric(pv_w) and numeric(load_w) and numeric(ev_data["power_w"]) else None
     )
     try:
         with ev_control_lock():
@@ -259,7 +259,9 @@ def run_ems_cycle(policy: str, predictive: PredictiveCharging | None = None) -> 
                 if policy == "pid" and predictive is not None:
                     predictive.pid(None, 0, time.monotonic())
             elif predictive is not None:
-                amps = predictive.decide(policy, surplus_w, ev_data["power_w"], moer, time.monotonic())
+                max_amps = solar_current_limit(pv_w, surplus_w, ev_data.get("voltage_v"))
+                amps = predictive.decide(policy, surplus_w, ev_data["power_w"], moer, time.monotonic(),
+                                         max_amps=max_amps)
             else:
                 amps = choose_ev_amps(surplus_w if surplus_w is not None else 0, policy)
             set_charging(amps > 0, amps)

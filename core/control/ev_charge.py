@@ -4,6 +4,8 @@ The binary and staged rules are integrated from Charlotte commit 9ce3af9.
 These policy values are not verification of the installed circuit rating.
 """
 
+from __future__ import annotations
+
 import math
 
 EV_CHARGER_VOLTS = 240
@@ -14,6 +16,15 @@ MIN_CURRENT_AMPS = 6
 
 def excess_pv_watts(pv_w, load_w, ev_w):
     return pv_w - max(load_w - ev_w, 0.0)
+
+
+def solar_current_limit(pv_w: float | None, surplus_w: float | None, voltage_v: float | None) -> int:
+    """Limit charging to below PV production and within the estimated surplus."""
+    if pv_w is None or not math.isfinite(pv_w) or surplus_w is None or not math.isfinite(surplus_w):
+        return 0
+    volts = max(EV_CHARGER_VOLTS, voltage_v) if voltage_v is not None else EV_CHARGER_VOLTS
+    return next((amps for amps in range(EV_STAGED_AMPS[-1], MIN_CURRENT_AMPS - 1, -1)
+                 if amps * volts < pv_w and amps * volts <= surplus_w), 0)
 
 
 def choose_ev_amps(excess_w: float, mode: str = "staged") -> int:

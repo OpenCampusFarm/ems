@@ -62,6 +62,8 @@ Measured EV power is used to exclude the charger’s own demand from site loads.
 
 The charging policy is read from `system.db` **at EMS startup** and used to select the charging current each cycle. Binary requests 12 A when surplus solar can cover it. Staged can start at 6 A. Charging levels and selection rules are defined in `control/ev_charge.py`.
 
+PID, MPC, and LQR + Chronos also require requested charging power to be strictly below measured PV production and within estimated surplus after other loads. They calculate the current ceiling using the higher of 240 V and the voltage OpenEVSE reports. The EMS pauses charging if the ceiling is below 6 A.
+
 ### Manual EV Current
 
 The EMS reads `ev_manual_amps` from `system.db` each cycle:

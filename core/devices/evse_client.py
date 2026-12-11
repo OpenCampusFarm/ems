@@ -92,6 +92,7 @@ def get_status(*, timeout=TIMEOUT) -> dict | None:
     try:
         raw = _request("GET", "/status", timeout=timeout).json()
         state = raw.get("state")
+        voltage = raw.get("voltage")
         try:
             milliamps = float(raw["amp"])
         except (KeyError, TypeError, ValueError):
@@ -103,6 +104,7 @@ def get_status(*, timeout=TIMEOUT) -> dict | None:
             or state in (STATE_CONNECTED, STATE_CHARGING),
             "charging": state == STATE_CHARGING,
             "current_a": milliamps / 1000 if isfinite(milliamps) and milliamps >= 0 else None,
+            "voltage_v": voltage if type(voltage) in (int, float) and isfinite(voltage) and voltage > 0 else None,
             "power_w": float(raw.get("power", 0) or 0),
         }
         log.debug(
