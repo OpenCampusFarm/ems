@@ -149,8 +149,8 @@
     <section class="monitoring-group" aria-labelledby="overview-heading">
         <h2 id="overview-heading">Farm overview</h2>
         <div class="metrics">
-            {% set current_label = ('%.1f' | format(evse_current)).removesuffix('.0') ~ ' A' if numeric(evse_current) else '—' %}
-            {% call meter_card('ev_current_a', 'OpenEVSE charge current ' ~ current_label, evse_power, 'kW') %}
+            {% set current_label %}OpenEVSE charge current {% if numeric(evse_current) %}<strong>{{ ('%.1f' | format(evse_current)).removesuffix('.0') }}</strong>&nbsp;A{% else %}—{% endif %}{% endset %}
+            {% call meter_card('ev_current_a', current_label, evse_power, 'kW') %}
                 {% if evse_read_at %}
                 Last read <time datetime="{{ evse_read_at.isoformat() }}">{{ evse_read_at.strftime('%b %d, %H:%M:%S %Z') }}</time>
                 {% else %}
