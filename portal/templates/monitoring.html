@@ -62,7 +62,7 @@
         <div>
             <strong>EMS service</strong>
             <div class="status-value">
-                <span class="badge {{ 'running' if ems_service == 'Running' }}">{{ ems_service }}</span>
+                <span class="badge status-badge {{ 'running' if ems_service == 'Running' }}">{{ ems_service }}</span>
             </div>
         </div>
         <div>
@@ -83,9 +83,9 @@
                 {% if coolbot_online is sameas true %}
                 <span class="badge status-badge running">Online{% if coolbot_target_label %} · {{ coolbot_target_label }}{% endif %}</span>
                 {% elif coolbot_online is sameas false %}
-                <span class="badge offline">Offline</span>
+                <span class="badge status-badge offline">Offline</span>
                 {% else %}
-                <span class="badge">Unavailable</span>
+                <span class="badge status-badge">Unavailable</span>
                 {% endif %}
             </div>
         </div>
@@ -99,13 +99,15 @@
             <strong>Outdoor temperature</strong>
             <div class="status-value">
                 <span class="status-reading">{% if outdoor %}{{ '%.1f' | format(outdoor.temp_f) }} °F{% else %}Unavailable{% endif %}</span>
-                {% if outdoor %}
-                {% if outdoor.estimated %}<span class="muted">Open-Meteo estimate</span>{% endif %}
-                <span class="muted">{{ 'Cached · ' if outdoor.cached else '' }}Last read
+            </div>
+            {% if outdoor %}
+            <div class="status-detail">
+                {% if outdoor.estimated %}<span>Open-Meteo estimate</span>{% endif %}
+                <span>{{ 'Cached · ' if outdoor.cached else '' }}Last read
                     <time datetime="{{ outdoor_read_at.isoformat() }}">{{ outdoor_read_at.strftime('%b %d, %H:%M:%S %Z') }}</time>
                 </span>
-                {% endif %}
             </div>
+            {% endif %}
         </div>
     </div>
     {% if reboot_message %}<p class="notice" role="status">{{ reboot_message }}</p>{% endif %}
