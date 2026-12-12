@@ -12,12 +12,17 @@ GIB = 1024 ** 3
 MIN_SAMPLE_SECONDS = 5
 
 
+class UsageReading(NamedTuple):
+    percent: int
+    detail: str = ""
+
+
 class PiReading(NamedTuple):
     uptime: str | None
-    cpu: str | None
-    ram: str | None
+    cpu: UsageReading | None
+    ram: UsageReading | None
     temperature: str | None
-    disk: str | None
+    disk: UsageReading | None
 
 
 def _uptime(path):
@@ -60,7 +65,7 @@ def _ram(path):
     if total <= 0 or not 0 <= available <= total:
         return None
     used = total - available
-    return f"{used / GIB:.1f} / {total / GIB:.1f} GiB · {used / total:.0%}"
+    return UsageReading(round(100 * used / total), f"{used / GIB:.1f} / {total / GIB:.1f} GiB")
 
 
 def _temperature(path):
@@ -78,7 +83,7 @@ def _disk(path):
     if total <= 0 or not 0 <= free <= total:
         return None
     capacity = f"{free / GIB:.1f} GiB" if free >= GIB else f"{free / 1024 ** 2:.0f} MiB"
-    return f"{capacity} · {free / total:.0%} free"
+    return UsageReading(round(100 * (total - free) / total), f"{capacity} free")
 
 
 class PiMonitor:
@@ -104,7 +109,8 @@ class PiMonitor:
                 elapsed = ticks[0] - self._previous_cpu[0]
                 idle = ticks[1] - self._previous_cpu[1]
                 if elapsed > 0:
-                    cpu = f"{max(0, min(elapsed, elapsed - idle)) / elapsed:.0%}"
+                    used = max(0, min(elapsed, elapsed - idle))
+                    cpu = UsageReading(round(100 * used / elapsed))
             self._previous_cpu = ticks
             self._reading = PiReading(
                 _uptime(self._proc / "uptime"), cpu, _ram(self._proc / "meminfo"),

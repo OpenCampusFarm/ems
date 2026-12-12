@@ -8,7 +8,7 @@ from itertools import chain
 from portal.monitoring.coolbot_monitor import CoolBotReading
 from portal.monitoring.evse_monitor import EVSEReading
 from portal.monitoring.outdoor_monitor import OutdoorReading
-from portal.monitoring.pi_monitor import PiReading
+from portal.monitoring.pi_monitor import PiReading, UsageReading
 from portal.monitoring.power_chart import FARM_TIME
 from core.database.telemetry_store import DAY, record_equipment_carbon, record_samples, record_solark_workdata
 from core.devices.evse_client import STATE_CHARGING, STATE_NOT_CONNECTED
@@ -60,7 +60,8 @@ def sample_evse():
 
 
 def sample_pi():
-    return PiReading("3d 8h", "12%", "0.9 / 3.8 GiB · 24%", "44.3 °C", "18.6 GiB · 65% free")
+    return PiReading("3d 8h", UsageReading(12), UsageReading(24, "0.9 / 3.8 GiB"),
+                     "44.3 °C", UsageReading(35, "18.6 GiB free"))
 
 
 def _carbon_sample(now, offset):

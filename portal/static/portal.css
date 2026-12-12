@@ -38,6 +38,10 @@
     --cooler: #33646b;
     --grid-l1: #5f649b;
     --grid-l2: #327999;
+    --usage-low: #256e91;
+    --usage-normal: #218259;
+    --usage-warning: #977000;
+    --usage-critical: #ba3849;
     font-family: "Geist", "Aptos", system-ui, sans-serif;
     font-size: 16px;
     color: var(--ink);
@@ -83,6 +87,10 @@
     --cooler: #91b6c2;
     --grid-l1: #a3aceb;
     --grid-l2: #72bed0;
+    --usage-low: #7fc7eb;
+    --usage-normal: #78d4a5;
+    --usage-warning: #e1bc61;
+    --usage-critical: #f38292;
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
@@ -113,15 +121,15 @@ h3 { font-size: 1.08rem; }
 .badge.running { color: var(--success-ink); background: var(--success-bg); }
 .badge.offline { color: var(--error-ink); background: var(--error-bg); }
 .badge.preview { color: var(--preview-ink); background: var(--preview-bg); }
-.equipment-status { --metric-columns: 6; }
-.pi-metrics { --metric-columns: 5; }
-.pi-status > h2 { margin: 18px 0 9px; }
 .status-badge { white-space: normal; overflow-wrap: anywhere; }
 .metric-reading .status-reading { font-size: 1rem; letter-spacing: normal; line-height: 1.25; }
 #equipment-controls { margin-top: clamp(24px, 3vw, 40px); }
 .monitoring-group + .monitoring-group { margin-top: clamp(40px, 5vw, 64px); }
 .monitoring-group > h2 { margin-bottom: 9px; }
 .metrics { display: grid; grid-template-columns: repeat(var(--metric-columns, 4), minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.metrics.system-metrics { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.system-metrics > .metric { grid-column: span 3; }
+.system-metrics > .usage-card { grid-column: span 4; }
 .solark-metrics { --metric-columns: 4; }
 .egauge-metrics { --metric-columns: 4; }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
@@ -131,6 +139,16 @@ h3 { font-size: 1.08rem; }
 .metric-reading { display: flex; align-items: flex-end; justify-content: space-between; gap: 6px; margin-top: auto; padding-top: 10px; }
 .metric-reading strong { font-size: clamp(1.45rem, 2.5vw, 2rem); font-variant-numeric: tabular-nums; letter-spacing: -.04em; line-height: 1; }
 .metric-reading small { min-width: 0; font-size: .82rem; color: var(--muted); line-height: 1.15; text-align: right; overflow-wrap: anywhere; }
+.usage-gauge { display: grid; place-items: center; position: relative; width: 72px; max-width: 100%; aspect-ratio: 1; margin: 8px auto; color: var(--usage-color); }
+.usage-gauge.low { --usage-color: var(--usage-low); }
+.usage-gauge.normal { --usage-color: var(--usage-normal); }
+.usage-gauge.warning { --usage-color: var(--usage-warning); }
+.usage-gauge.critical { --usage-color: var(--usage-critical); }
+.usage-gauge svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke-width: 4; }
+.usage-track { stroke: var(--surface-hover); }
+.usage-arc { stroke: currentColor; stroke-linecap: round; }
+.usage-gauge strong { font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.usage-detail { text-align: center; }
 .metric.watttime { --accent: var(--carbon); }
 .pv { --accent: var(--pv); }
 .egauge_grid_w, .solark_grid_w { --accent: var(--grid); }
@@ -225,12 +243,14 @@ form.htmx-request > .applying { display: block; }
 .primary { min-height: 44px; border: 0; border-radius: 7px; font-weight: 650; margin-top: 6px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 1040px) {
-    .equipment-status, .pi-metrics { --metric-columns: 3; }
     .metrics { grid-template-columns: repeat(var(--metric-columns, 3), minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
     .shell { width: calc(100% - 32px); }
     .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .metrics.system-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .system-metrics > .metric { grid-column: auto; }
+    .system-metrics > .usage-card:last-child { grid-column: 1 / -1; }
     .control-grid { grid-template-columns: 1fr; }
     .dashboard { padding-top: 24px; }
 }

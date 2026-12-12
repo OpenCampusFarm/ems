@@ -21,6 +21,28 @@
     </div>
 </div>
 {% endmacro %}
+{% macro usage_card(label, reading) %}
+<div class="panel metric usage-card">
+    <span>{{ label }}</span>
+    {% if reading is not none %}
+    {% set percent = reading.percent %}
+    {% set level = 'critical' if percent >= 90 else 'warning' if percent >= 75 else 'normal' if percent >= 50 else 'low' %}
+    <div class="usage-gauge {{ level }}" role="meter" aria-label="Raspberry Pi {{ label }}"
+         aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ percent }}" aria-valuetext="{{ percent }}% used">
+        <svg viewBox="0 0 48 48" aria-hidden="true">
+            <circle class="usage-track" cx="24" cy="24" r="20" />
+            {% if percent > 0 %}
+            <circle class="usage-arc" cx="24" cy="24" r="20" pathLength="100" stroke-dasharray="{{ percent }} 100" />
+            {% endif %}
+        </svg>
+        <strong>{{ percent }}%</strong>
+    </div>
+    {% if reading.detail %}<span class="metric-detail usage-detail">{{ reading.detail }}</span>{% endif %}
+    {% else %}
+    <div class="metric-reading"><strong class="status-reading muted">Unavailable</strong></div>
+    {% endif %}
+</div>
+{% endmacro %}
 {% macro csv_download(chart, label, view=none) %}
 <a class="csv-download" href="{{ url_for('download_csv', chart=chart, range=ranges[chart], view=view) }}"
    aria-label="Download CSV for {{ label }}" download>Download CSV</a>
@@ -58,7 +80,7 @@
 {% endmacro %}
 <div id="monitoring" hx-get="{{ chart_url('monitoring') }}"
      hx-trigger="every 15s, refresh-monitoring" hx-swap="outerHTML" hx-sync="this:drop">
-    <div class="metrics equipment-status" role="group" aria-label="Equipment status">
+    <div class="metrics system-metrics" role="group" aria-label="Equipment and Raspberry Pi status">
         {% for label, state, detail in (
             ('EMS service', ems_service, none),
             ('Fan service', fan_service, fan_mode_label)
@@ -103,27 +125,19 @@
             Unavailable
             {% endif %}
         {% endcall %}
+        {% for label, value in (('Raspberry Pi uptime', pi.uptime), ('CPU temperature', pi.temperature)) %}
+        <div class="panel metric">
+            <span>{{ label }}</span>
+            <div class="metric-reading">
+                <strong class="status-reading{% if value is none %} muted{% endif %}">{{ value if value is not none else 'Unavailable' }}</strong>
+            </div>
+        </div>
+        {% endfor %}
+        {{ usage_card('CPU usage', pi.cpu) }}
+        {{ usage_card('RAM used', pi.ram) }}
+        {{ usage_card('Disk usage', pi.disk) }}
     </div>
     {% if reboot_message %}<p class="notice" role="status">{{ reboot_message }}</p>{% endif %}
-    <section class="pi-status" aria-labelledby="pi-status-title">
-        <h2 id="pi-status-title">Raspberry Pi</h2>
-        <div class="metrics pi-metrics">
-            {% for label, value in (
-                ('Uptime', pi.uptime),
-                ('CPU usage', pi.cpu),
-                ('RAM used', pi.ram),
-                ('CPU temperature', pi.temperature),
-                ('Disk usage', pi.disk)
-            ) %}
-            <div class="panel metric">
-                <span>{{ label }}</span>
-                <div class="metric-reading">
-                    <strong class="status-reading{% if value is none %} muted{% endif %}">{{ value if value is not none else 'Unavailable' }}</strong>
-                </div>
-            </div>
-            {% endfor %}
-        </div>
-    </section>
     {% if unavailable %}<p class="notice error" role="status">Telemetry is temporarily unavailable.</p>{% endif %}
     {% if stale %}<p class="notice">Showing the last recorded measurements. The EMS has not published a sample in over 12 minutes.</p>{% endif %}
     <section id="equipment-controls" class="monitoring-group" aria-labelledby="controls-heading" hx-preserve>
