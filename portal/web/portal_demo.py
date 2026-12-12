@@ -61,7 +61,7 @@ def sample_evse():
 
 def sample_pi():
     return PiReading("3d 8h", UsageReading(12), UsageReading(24, "0.9 / 3.8 GiB"),
-                     "44.3 °C", UsageReading(35, "18.6 GiB free"))
+                     "111.7 °F", UsageReading(35, "18.6 GiB free"))
 
 
 def _carbon_sample(now, offset):

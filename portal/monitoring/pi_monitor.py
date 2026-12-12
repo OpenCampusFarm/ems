@@ -70,9 +70,10 @@ def _ram(path):
 
 def _temperature(path):
     try:
-        return f"{int(path.read_text()) / 1000:.1f} °C"
+        celsius = int(path.read_text()) / 1000
     except (OSError, ValueError):
         return None
+    return f"{celsius * 9 / 5 + 32:.1f} °F"
 
 
 def _disk(path):
