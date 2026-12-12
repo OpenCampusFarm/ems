@@ -220,7 +220,8 @@
             {% endfor %}
         </div>
         {{ chart_panel(overview, overview_view, 'overview', 'power-chart-viewport',
-                       csv_download('overview', 'Farm overview'), 'Negative Sol-Ark grid power = export.') }}
+                       csv_download('overview', 'Farm overview'),
+                       'Negative grid power = export. Negative battery power = charging.') }}
     </section>
     <section class="monitoring-group" aria-labelledby="solark-heading">
         <h2 id="solark-heading">Sol-Ark</h2>
