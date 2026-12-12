@@ -78,6 +78,12 @@ def get_status(*, timeout=TIMEOUT) -> dict | None:
             milliamps = float(raw["amp"])
         except (KeyError, TypeError, ValueError):
             milliamps = -1.0
+        raw_power = raw.get("power")
+        watts = float(raw_power or 0)
+        reported_power = (
+            watts if raw_power not in (None, "") and not isinstance(raw_power, bool)
+            and isfinite(watts) and watts >= 0 else None
+        )
         status = {
             "state": state,
             "controller_online": all(raw.get(key) not in (0, "0") for key in ("rapi_connected", "evse_connected")),
@@ -86,7 +92,8 @@ def get_status(*, timeout=TIMEOUT) -> dict | None:
             "charging": state == STATE_CHARGING,
             "current_a": milliamps / 1000 if isfinite(milliamps) and milliamps >= 0 else None,
             "voltage_v": voltage if type(voltage) in (int, float) and isfinite(voltage) and voltage > 0 else None,
-            "power_w": float(raw.get("power", 0) or 0),
+            "power_w": watts,
+            "reported_power_w": reported_power,
         }
         log.debug(
             "OpenEVSE state=%s connected=%s power=%.0fW",

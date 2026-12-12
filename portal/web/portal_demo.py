@@ -55,8 +55,9 @@ def sample_outdoor():
 
 def sample_evse():
     now = time.time()
-    current = _sample(now)["ev_current_a"]
-    return EVSEReading(current, now, STATE_CHARGING if current else STATE_NOT_CONNECTED)
+    sample = _sample(now)
+    current = sample["ev_current_a"]
+    return EVSEReading(current, now, STATE_CHARGING if current else STATE_NOT_CONNECTED, power_w=sample["ev"])
 
 
 def sample_pi():

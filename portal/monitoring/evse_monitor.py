@@ -43,6 +43,7 @@ class EVSEReading(NamedTuple):
     ts: float
     state: Optional[int]
     controller_online: bool = True
+    power_w: Optional[float] = None
 
 
 def evse_badge(reading):
@@ -78,5 +79,6 @@ class EVSEMonitor:
                     time.time(),
                     state if type(state) is int else None,
                     controller_online,
+                    power_w=status["reported_power_w"] if controller_online else None,
                 )
             time.sleep(POLL_SECONDS)
