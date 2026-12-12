@@ -58,28 +58,27 @@
 {% endmacro %}
 <div id="monitoring" hx-get="{{ chart_url('monitoring') }}"
      hx-trigger="every 15s, refresh-monitoring" hx-swap="outerHTML" hx-sync="this:drop">
-    <div class="status equipment-status">
-        <div>
-            <strong>EMS service</strong>
-            <div class="status-value">
-                <span class="badge status-badge {{ 'running' if ems_service == 'Running' }}">{{ ems_service }}</span>
+    <div class="metrics equipment-status" role="group" aria-label="Equipment status">
+        {% for label, state, detail in (
+            ('EMS service', ems_service, none),
+            ('Fan service', fan_service, fan_mode_label)
+        ) %}
+        <div class="panel metric">
+            <span>{{ label }}</span>
+            <div class="metric-reading">
+                <span class="badge status-badge {{ 'running' if state == 'Running' else 'offline' if state == 'Failed' }}">{{ state }}{% if detail %} · {{ detail }}{% endif %}</span>
             </div>
         </div>
-        <div>
-            <strong>Fan service</strong>
-            <div class="status-value">
-                <span class="badge status-badge {{ 'running' if fan_service == 'Running' }}">{{ fan_service }}{% if fan_mode_label %} · {{ fan_mode_label }}{% endif %}</span>
-            </div>
-        </div>
-        <div>
-            <strong>OpenEVSE</strong>
-            <div class="status-value">
+        {% endfor %}
+        <div class="panel metric ev">
+            <span>OpenEVSE</span>
+            <div class="metric-reading">
                 <span class="badge status-badge {{ evse_badge_class }}">{{ evse_label }}</span>
             </div>
         </div>
-        <div>
-            <strong>CoolBot</strong>
-            <div class="status-value">
+        <div class="panel metric">
+            <span>CoolBot</span>
+            <div class="metric-reading">
                 {% if coolbot_online is sameas true %}
                 <span class="badge status-badge running">Online{% if coolbot_target_label %} · {{ coolbot_target_label }}{% endif %}</span>
                 {% elif coolbot_online is sameas false %}
@@ -89,42 +88,41 @@
                 {% endif %}
             </div>
         </div>
-        <div>
-            <strong>Telemetry</strong>
-            <div class="status-value">
-                <span class="status-reading">{{ last_sample ~ ' ET' if last_sample else 'Waiting for data' }}{% if stale %} · Stale{% endif %}</span>
+        <div class="panel metric">
+            <span>Telemetry</span>
+            <div class="metric-reading">
+                <strong class="status-reading">{{ last_sample ~ ' ET' if last_sample else 'Waiting for data' }}{% if stale %} · Stale{% endif %}</strong>
             </div>
         </div>
-        <div>
-            <strong>Outdoor temperature</strong>
-            <div class="status-value">
-                <span class="status-reading">{% if outdoor %}{{ '%.1f' | format(outdoor.temp_f) }} °F{% else %}Unavailable{% endif %}</span>
-            </div>
+        {% call meter_card('', 'Outdoor temperature', outdoor.temp_f if outdoor else none, '°F') %}
             {% if outdoor %}
-            <div class="status-detail">
-                {% if outdoor.estimated %}<span>Open-Meteo estimate</span>{% endif %}
-                <span>{{ 'Cached · ' if outdoor.cached else '' }}Last read
-                    <time datetime="{{ outdoor_read_at.isoformat() }}">{{ outdoor_read_at.strftime('%b %d, %H:%M:%S %Z') }}</time>
-                </span>
-            </div>
+            {% if outdoor.estimated %}Open-Meteo estimate<br>{% endif %}
+            {{ 'Cached · ' if outdoor.cached else '' }}Last read
+            <time datetime="{{ outdoor_read_at.isoformat() }}">{{ outdoor_read_at.strftime('%b %d, %H:%M:%S %Z') }}</time>
+            {% else %}
+            Unavailable
             {% endif %}
-        </div>
+        {% endcall %}
     </div>
     {% if reboot_message %}<p class="notice" role="status">{{ reboot_message }}</p>{% endif %}
-    <section class="status pi-status" aria-labelledby="pi-status-title">
+    <section class="pi-status" aria-labelledby="pi-status-title">
         <h2 id="pi-status-title">Raspberry Pi</h2>
-        {% for label, value in (
-            ('Uptime', pi.uptime),
-            ('CPU usage', pi.cpu),
-            ('RAM used', pi.ram),
-            ('CPU temperature', pi.temperature),
-            ('Disk usage', pi.disk)
-        ) %}
-        <div>
-            <strong>{{ label }}</strong>
-            <span{% if value is none %} class="muted"{% endif %}>{{ value if value is not none else 'Unavailable' }}</span>
+        <div class="metrics pi-metrics">
+            {% for label, value in (
+                ('Uptime', pi.uptime),
+                ('CPU usage', pi.cpu),
+                ('RAM used', pi.ram),
+                ('CPU temperature', pi.temperature),
+                ('Disk usage', pi.disk)
+            ) %}
+            <div class="panel metric">
+                <span>{{ label }}</span>
+                <div class="metric-reading">
+                    <strong class="status-reading{% if value is none %} muted{% endif %}">{{ value if value is not none else 'Unavailable' }}</strong>
+                </div>
+            </div>
+            {% endfor %}
         </div>
-        {% endfor %}
     </section>
     {% if unavailable %}<p class="notice error" role="status">Telemetry is temporarily unavailable.</p>{% endif %}
     {% if stale %}<p class="notice">Showing the last recorded measurements. The EMS has not published a sample in over 12 minutes.</p>{% endif %}

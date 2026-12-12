@@ -33,7 +33,7 @@ OPERATING_STATES = {
     STATE_NOT_CONNECTED: ("Ready", "running"),
     STATE_CONNECTED: ("Vehicle connected", "running"),
     STATE_CHARGING: ("Charging", "running"),
-    STATE_SLEEPING: ("Sleeping", ""),
+    STATE_SLEEPING: ("Sleeping", "running"),
     STATE_DISABLED: ("Disabled", ""),
 }
 
