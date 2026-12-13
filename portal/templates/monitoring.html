@@ -215,8 +215,13 @@
                     {% else %}
                     <span class="metric-detail">Cached · time unknown</span>
                     {% endif %}
-                {% elif coolbot_last_read %}
-                <span class="metric-detail">Last read {{ coolbot_last_read }} ET</span>
+                {% else %}
+                    {% if coolbot_target_label %}
+                    <span class="metric-detail">{{ coolbot_target_label }}</span>
+                    {% endif %}
+                    {% if coolbot_last_read %}
+                    <span class="metric-detail">Last read {{ coolbot_last_read }} ET</span>
+                    {% endif %}
                 {% endif %}
                 <div class="metric-reading">
                     <strong>{{ pattern | format(value) if numeric(value) else '—' }}</strong>
