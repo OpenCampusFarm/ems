@@ -269,8 +269,15 @@
     <section class="monitoring-group" aria-labelledby="egauge-heading">
         <h2 id="egauge-heading">eGauge</h2>
         <div class="metrics egauge-metrics">
-            {% for key, label in egauge_view.series.items() if key != 'egauge_grid_w' %}
-            {{ meter_card(key, label, latest.get(key), 'W') }}
+            {% set grid_power = latest.get('egauge_grid_w') %}
+            {% set grid_l1 = latest.get('grid_l1_w') %}
+            {% set grid_l2 = latest.get('grid_l2_w') %}
+            {% if not numeric(grid_power) and numeric(grid_l1) and numeric(grid_l2) %}
+                {% set grid_power = grid_l1 + grid_l2 %}
+            {% endif %}
+            {{ meter_card('egauge_grid_w', 'Grid power', grid_power, 'W') }}
+            {% for key in ('cooler_w', 'egauge_ev_w') %}
+            {{ meter_card(key, egauge_view.series[key], latest.get(key), 'W') }}
             {% endfor %}
         </div>
         {{ chart_panel(egauge, egauge_view, 'egauge', 'egauge-chart-viewport',
