@@ -35,6 +35,7 @@ OVERVIEW_VIEW = ChartView("Power flow", "W", 1000, 0, {
     "pv": "Solar production",
     "solark_grid_w": "Grid power",
     "ev": "EV circuit power",
+    "cooler_w": "Cool room circuit power",
     "battery_w": "Stationary battery power",
 })
 SOLARK_VIEWS = {
