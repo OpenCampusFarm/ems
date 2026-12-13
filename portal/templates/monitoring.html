@@ -21,6 +21,17 @@
     </div>
 </div>
 {% endmacro %}
+{% macro outdoor_card() %}
+{% call meter_card('', 'Outdoor temperature', outdoor.temp_f if outdoor else none, '°F') %}
+    {% if outdoor %}
+    {% if outdoor.estimated %}Open-Meteo estimate<br>{% endif %}
+    {{ 'Cached · ' if outdoor.cached else '' }}Last read
+    <time datetime="{{ outdoor_read_at.isoformat() }}">{{ outdoor_read_at.strftime('%b %d, %H:%M:%S %Z') }}</time>
+    {% else %}
+    Unavailable
+    {% endif %}
+{% endcall %}
+{% endmacro %}
 {% macro usage_card(label, reading) %}
 <div class="panel metric usage-card">
     <span>{{ label }}</span>
@@ -116,15 +127,7 @@
                 <strong class="status-reading">{{ last_sample ~ ' ET' if last_sample else 'Waiting for data' }}{% if stale %} · Stale{% endif %}</strong>
             </div>
         </div>
-        {% call meter_card('', 'Outdoor temperature', outdoor.temp_f if outdoor else none, '°F') %}
-            {% if outdoor %}
-            {% if outdoor.estimated %}Open-Meteo estimate<br>{% endif %}
-            {{ 'Cached · ' if outdoor.cached else '' }}Last read
-            <time datetime="{{ outdoor_read_at.isoformat() }}">{{ outdoor_read_at.strftime('%b %d, %H:%M:%S %Z') }}</time>
-            {% else %}
-            Unavailable
-            {% endif %}
-        {% endcall %}
+        {{ outdoor_card() }}
         {% for label, value in (('Raspberry Pi uptime', pi.uptime), ('CPU temperature', pi.temperature)) %}
         <div class="panel metric">
             <span>{{ label }}</span>
@@ -148,27 +151,7 @@
     </section>
     <section class="monitoring-group" aria-labelledby="overview-heading">
         <h2 id="overview-heading">Farm overview</h2>
-        <div class="metrics">
-            {% set current_label %}OpenEVSE charge current {% if numeric(evse_current) %}<strong>{{ ('%.1f' | format(evse_current)).removesuffix('.0') }}</strong>&nbsp;A{% else %}—{% endif %}{% endset %}
-            {% call meter_card('ev_current_a', current_label, evse_power, 'kW') %}
-                {% if evse_read_at %}
-                Last read <time datetime="{{ evse_read_at.isoformat() }}">{{ evse_read_at.strftime('%b %d, %H:%M:%S %Z') }}</time>
-                {% else %}
-                No recent OpenEVSE reading
-                {% endif %}
-            {% endcall %}
-            <div class="panel metric watttime">
-                <span>WattTime MOER</span>
-                {% if numeric(latest.get('moer')) %}
-                <span class="metric-detail">{{ last_sample }} ET{% if stale %} · Stale{% endif %}</span>
-                {% else %}
-                <span class="metric-detail">No WattTime reading</span>
-                {% endif %}
-                <div class="metric-reading">
-                    <strong>{{ '{:,.0f}'.format(latest.moer) if numeric(latest.get('moer')) else '—' }}</strong>
-                    <small>lb&nbsp;CO₂<wbr>/MWh</small>
-                </div>
-            </div>
+        <div class="metrics overview-metrics">
             {{ meter_card('pv', overview_view.series.pv, latest.get('pv'), 'kW', 'Sol-Ark') }}
             {% set grid_power = latest.get('solark_grid_w') %}
             {% set grid_source = 'Sol-Ark' %}
@@ -182,7 +165,15 @@
                 {% endif %}
             {% endif %}
             {{ meter_card('solark_grid_w', overview_view.series.solark_grid_w, grid_power, 'kW', grid_source) }}
-            {{ meter_card('battery_soc', 'Stationary battery SoC', latest.get('battery_soc'), '%', 'Sol-Ark') }}
+            {% set current_label %}OpenEVSE charge current {% if numeric(evse_current) %}<strong>{{ ('%.1f' | format(evse_current)).removesuffix('.0') }}</strong>&nbsp;A{% else %}—{% endif %}{% endset %}
+            {% call meter_card('ev_current_a', current_label, evse_power, 'kW') %}
+                {% if evse_read_at %}
+                Last read <time datetime="{{ evse_read_at.isoformat() }}">{{ evse_read_at.strftime('%b %d, %H:%M:%S %Z') }}</time>
+                {% else %}
+                No recent OpenEVSE reading
+                {% endif %}
+            {% endcall %}
+            {{ meter_card('cooler_w', 'Cool room circuit power', latest.get('cooler_w'), 'kW', 'eGauge') }}
             {% set battery_power = latest.get('battery_w') %}
             {% set battery_status = 'Status unavailable' %}
             {% if numeric(battery_power) %}
@@ -195,6 +186,20 @@
                 {% endif %}
             {% endif %}
             {{ meter_card('battery_w', 'Stationary battery power', battery_power, 'kW', 'Sol-Ark · ' ~ battery_status) }}
+            {{ meter_card('battery_soc', 'Stationary battery SoC', latest.get('battery_soc'), '%', 'Sol-Ark') }}
+            <div class="panel metric watttime">
+                <span>WattTime MOER</span>
+                {% if numeric(latest.get('moer')) %}
+                <span class="metric-detail">{{ last_sample }} ET{% if stale %} · Stale{% endif %}</span>
+                {% else %}
+                <span class="metric-detail">No WattTime reading</span>
+                {% endif %}
+                <div class="metric-reading">
+                    <strong>{{ '{:,.0f}'.format(latest.moer) if numeric(latest.get('moer')) else '—' }}</strong>
+                    <small>lb&nbsp;CO₂<wbr>/MWh</small>
+                </div>
+            </div>
+            {{ outdoor_card() }}
             {% for key, label, field, pattern in (
                 ('room', 'Cool room temperature', 'room_f', '%.1f'),
                 ('setpoint', 'CoolBot setpoint', 'setpoint_f', '%g')
@@ -212,9 +217,6 @@
                     {% endif %}
                 {% elif coolbot_last_read %}
                 <span class="metric-detail">Last read {{ coolbot_last_read }} ET</span>
-                {% endif %}
-                {% if key == 'room' %}
-                <span class="metric-detail"><strong>Outdoor temperature {% if outdoor %}{{ '%.1f' | format(outdoor.temp_f) }}&nbsp;°F{% else %}—{% endif %}</strong></span>
                 {% endif %}
                 <div class="metric-reading">
                     <strong>{{ pattern | format(value) if numeric(value) else '—' }}</strong>
