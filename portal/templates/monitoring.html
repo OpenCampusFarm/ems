@@ -213,6 +213,9 @@
                 {% elif coolbot_last_read %}
                 <span class="metric-detail">Last read {{ coolbot_last_read }} ET</span>
                 {% endif %}
+                {% if key == 'room' %}
+                <span class="metric-detail"><strong>Outdoor temperature {% if outdoor %}{{ '%.1f' | format(outdoor.temp_f) }}&nbsp;°F{% else %}—{% endif %}</strong></span>
+                {% endif %}
                 <div class="metric-reading">
                     <strong>{{ pattern | format(value) if numeric(value) else '—' }}</strong>
                     <small>°F</small>
