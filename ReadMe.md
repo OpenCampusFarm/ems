@@ -4,7 +4,7 @@ Energy Management System with Core (including fan control) and the [operator por
 
 ## Farm Energy Portal
 
-![Farm Energy Portal showing live readings, power and carbon charts, and equipment controls](docs/farm-energy-portal.png)
+<img src="docs/farm-energy-portal.png" alt="Farm Energy Portal showing live readings, power and carbon charts, and equipment controls" width="100%">
 
 ## Project Structure
 
