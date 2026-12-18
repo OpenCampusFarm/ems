@@ -17,8 +17,8 @@ token_expiry: float = 0
 API_USERNAME = os.getenv("SOLARK_USERNAME")
 API_PASSWORD = os.getenv("SOLARK_PASSWORD")
 PLANT_ID = os.getenv("SOLARK_PLANT_ID", "139155")
-BASE_URL = "https://ecsprod-api-new.solarkcloud.com"
-WORKDATA_URL = "https://api.solarkcloud.com/api/v1/workdata/dynamic"
+BASE_URL = "https://p2.api.solarkcloud.com"
+WORKDATA_URL = f"{BASE_URL}/api/v1/workdata/dynamic"
 DEVICE_SN = os.getenv("SOLARK_DEVICE_SN") or ("2308170261" if PLANT_ID == "139155" else None)
 FARM_TIME = ZoneInfo("America/Detroit")
 
@@ -116,7 +116,7 @@ def fetch_plant_data(*, preserve_missing=False) -> dict | None:
     if not token:
         return None
 
-    current_date = datetime.now().strftime("%Y-%m-%d")
+    current_date = datetime.now(FARM_TIME).date().isoformat()
     url = f"{BASE_URL}/api/v1/plant/energy/{PLANT_ID}/flow"
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     params = {"date": current_date}
@@ -179,7 +179,7 @@ def fetch_workdata():
             "Referer": "https://www.solarkcloud.com/",
         }, params={
             "page": 1, "limit": 1, "sn": DEVICE_SN,
-            "dateRange": f"{today - timedelta(days=1)},{today}",
+            "dateRange": f"{today - timedelta(days=1)},{today + timedelta(days=1)}",
             "type": 1, "lan": "en", "sgip": "false",
         }, timeout=8)
         response.raise_for_status()
